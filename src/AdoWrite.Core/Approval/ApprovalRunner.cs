@@ -55,7 +55,8 @@ public sealed class ApprovalRunner(
                     PullRequestWriteModule.Create(sessionFactory, WriteApproval.Granted),
                     WorkItemCommentModule.Create(sessionFactory, WriteApproval.Granted)
                 ]);
-        string[] arguments = [.. request.Command, .. request.Arguments, .. preview ? ["--dry-run"] : Array.Empty<string>(), "--compact"];
+        // The window's own options come first, so no saved argument, even one left waiting for a value, can take them.
+        string[] arguments = [.. request.Command, .. preview ? ["--dry-run"] : Array.Empty<string>(), "--compact", .. request.Arguments];
         await application.InvokeAsync(arguments, cancellationToken);
         using JsonDocument document = JsonDocument.Parse(output.ToString());
         return document.RootElement.Clone();

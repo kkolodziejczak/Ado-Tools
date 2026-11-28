@@ -143,6 +143,21 @@ public sealed class PendingWriteTests : IDisposable
     }
 
     [Fact]
+    public async Task Runner_DryRunOfASavedWriteWithAnEmptyLastValueCreatesNothing()
+    {
+        _window.ClaimsOnOpen = false;
+        Assert.Equal(
+            ExitCodes.Success,
+            await Run("pr", "create", "--repository", "Fabricated.Repo", "--project", "Fabricated App", "--source", "feature/x", "--title", "Add x", "--body", ""));
+        ApprovalRequest request = _pending.Claim(_window.Opened.Single())!;
+
+        JsonElement preview = await Runner().RunAsync(request, preview: true, CancellationToken.None);
+
+        Assert.Equal("preview", preview.GetProperty("results")[0].GetProperty("outcome").GetString());
+        Assert.Empty(_session.FakeCreation.Created);
+    }
+
+    [Fact]
     public async Task Runner_RefusesWhenTheConfigurationNowPointsToAnotherOrganization()
     {
         _window.ClaimsOnOpen = false;
@@ -333,13 +348,14 @@ public sealed class PendingWriteTests : IDisposable
     [Theory]
     [InlineData("--dry-run")]
     [InlineData("--dry-run=true")]
-    public void Claim_RefusesAHandWrittenRequestThatWouldOnlyDryRunInAnyForm(string dryRun)
+    [InlineData("@/tmp/more-arguments.rsp")]
+    public void Claim_RefusesAHandWrittenRequestWithATokenTheCommandNeverSaves(string token)
     {
         const string id = "20260101-000000-0123abce";
         Directory.CreateDirectory(Path.Combine(_pending.Directory, id));
         File.WriteAllText(
             Path.Combine(_pending.Directory, id, "request.json"),
-            JsonSerializer.Serialize(new ApprovalRequest(id, "pullRequestComment", ["42", "--body=x", dryRun], Fabricated.Organization, DateTimeOffset.UnixEpoch), new JsonSerializerOptions(JsonSerializerDefaults.Web)));
+            JsonSerializer.Serialize(new ApprovalRequest(id, "pullRequestComment", ["42", "--body=x", token], Fabricated.Organization, DateTimeOffset.UnixEpoch), new JsonSerializerOptions(JsonSerializerDefaults.Web)));
 
         Assert.Null(_pending.Claim(id));
     }

@@ -178,7 +178,9 @@ public sealed partial class PendingWrites(string directory, TimeProvider timePro
             { Kind: not null, Arguments: not null, Organization: not null } request
                 && request.Id == id
                 && ApprovalRequest.IsKnownKind(request.Kind)
-                && !request.Arguments.Any(argument => argument.StartsWith("--dry-run", StringComparison.Ordinal))
+                // Saved arguments are parsed tokens: a dry-run flag or a response file (@file), which the parser
+                // would read again on every run, can only come from a hand-written request.
+                && !request.Arguments.Any(argument => argument.StartsWith("--dry-run", StringComparison.Ordinal) || argument.StartsWith('@'))
                     ? request
                     : null;
         }
@@ -226,7 +228,7 @@ public sealed partial class PendingWrites(string directory, TimeProvider timePro
 
         if (body is not null)
         {
-            options.Add("--body=" + body);
+            options.AddRange(Pair("--body", body));
         }
 
         return [.. positional, .. options];
@@ -235,9 +237,16 @@ public sealed partial class PendingWrites(string directory, TimeProvider timePro
     private static IEnumerable<string> FreezeOption(Option option, string[] values, Func<string, string> storeAttachment) => option.Name switch
     {
         "--body" or "--body-file" or "--dry-run" => [],
-        "--attach" => values.Select(path => "--attach=" + storeAttachment(Path.GetFullPath(path))),
-        "--config" => values.Select(path => "--config=" + Path.GetFullPath(path)),
+        "--attach" => values.SelectMany(path => Pair("--attach", storeAttachment(Path.GetFullPath(path)))),
+        "--config" => values.SelectMany(path => Pair("--config", Path.GetFullPath(path))),
         _ when values.Length == 0 => [option.Name],
-        _ => values.Select(value => option.Name + "=" + value)
+        _ => values.SelectMany(value => Pair(option.Name, value))
     };
+
+    /// <summary>
+    /// <c>--name=value</c>, or <c>--name</c> and an empty token for an empty value: the parser reads a
+    /// bare <c>--name=</c> as an option still waiting for its value and takes the next token, which could
+    /// be the window's <c>--dry-run</c>.
+    /// </summary>
+    private static string[] Pair(string name, string value) => value.Length == 0 ? [name, string.Empty] : [name + "=" + value];
 }
