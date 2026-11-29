@@ -77,8 +77,31 @@ public sealed class ConsoleApprovalWindow(PendingWrites pending, TimeSpan? claim
     /// <summary>This system's ways of opening a terminal that runs the window.</summary>
     private static IReadOnlyList<Func<bool>> Terminals(string id) =>
         Tool(id) is { } tool
-            ? [.. ApprovalWindowPlan.For(ApprovalWindowPlan.Current, tool, IsOnPath, Environment.GetEnvironmentVariable).Select(launch => (Func<bool>)(() => TryStart(launch)))]
+            ? [
+                .. ApprovalWindowPlan.For(
+                        ApprovalWindowPlan.Current,
+                        tool,
+                        program => ApprovalWindowPlan.SystemProgram(program, ApprovalWindowPlan.SystemFolders),
+                        Environment.GetEnvironmentVariable,
+                        HasDesktopSession())
+                    .Select(launch => (Func<bool>)(() => TryStart(launch)))
+            ]
             : [];
+
+    /// <summary>
+    /// Whether a window opened here is one a person sees. A Windows service, a scheduled task without a
+    /// signed-in user, or a remote shell runs without one.
+    /// </summary>
+    private static bool HasDesktopSession()
+    {
+        if (!OperatingSystem.IsWindows())
+        {
+            return true;
+        }
+
+        using Process current = Process.GetCurrentProcess();
+        return Environment.UserInteractive && current.SessionId != 0;
+    }
 
     /// <summary>This tool's own program, with <c>approval open &lt;id&gt;</c>; null when its path is unknown.</summary>
     private static string[]? Tool(string id)
@@ -139,11 +162,6 @@ public sealed class ConsoleApprovalWindow(PendingWrites pending, TimeSpan? claim
             return false;
         }
     }
-
-    private static bool IsOnPath(string program) =>
-        (Environment.GetEnvironmentVariable("PATH") ?? string.Empty)
-            .Split(Path.PathSeparator, StringSplitOptions.RemoveEmptyEntries)
-            .Any(directory => File.Exists(Path.Combine(directory, program)));
 }
 
 public enum ApprovalPlatform
@@ -176,21 +194,36 @@ public static class ApprovalWindowPlan
         ("xterm", "-e"),
     ];
 
+    /// <summary>
+    /// Folders only an administrator can change, where the programs that open the window are looked up.
+    /// The agent's PATH and working folder are never searched, so a program it planted there can't run
+    /// the window in a terminal it controls.
+    /// </summary>
+    public static readonly IReadOnlyList<string> SystemFolders = ["/usr/bin", "/bin", "/usr/sbin", "/sbin", "/run/current-system/sw/bin"];
+
+    /// <summary>The full path of <paramref name="program"/> in the first of <paramref name="folders"/> that has it, or null.</summary>
+    public static string? SystemProgram(string program, IEnumerable<string> folders) =>
+        folders.Select(folder => Path.Combine(folder, program)).FirstOrDefault(File.Exists);
+
     /// <param name="tool">The tool's program and its arguments, ending with <c>approval open &lt;id&gt;</c>.</param>
+    /// <param name="locate">The full path of a program from <see cref="SystemFolders"/>, or null when it isn't installed there.</param>
+    /// <param name="desktopSession">False on Windows without a desktop a person sees, such as a service.</param>
     public static IReadOnlyList<WindowLaunch> For(
         ApprovalPlatform platform,
         IReadOnlyList<string> tool,
-        Func<string, bool> isOnPath,
-        Func<string, string?> environment) => platform switch
+        Func<string, string?> locate,
+        Func<string, string?> environment,
+        bool desktopSession = true) => platform switch
         {
             // Over SSH a Windows console or a macOS Terminal would open where nobody sees it.
             ApprovalPlatform.Windows or ApprovalPlatform.MacOS when environment("SSH_CONNECTION") is { Length: > 0 } || environment("SSH_TTY") is { Length: > 0 } => [],
+            ApprovalPlatform.Windows when !desktopSession => [],
             // Shell execution gives a console program a new console window of its own.
             ApprovalPlatform.Windows => [new WindowLaunch(tool[0], [.. tool.Skip(1)], ShellExecute: true)],
             ApprovalPlatform.MacOS =>
             [
                 new WindowLaunch(
-                "osascript",
+                "/usr/bin/osascript",
                 ["-e", $"tell application \"Terminal\" to do script \"{AppleScriptText(ShellCommand(tool))}\"", "-e", "tell application \"Terminal\" to activate"],
                 WaitsForLauncher: true)
             ],
@@ -199,10 +232,11 @@ public static class ApprovalWindowPlan
             ApprovalPlatform.Linux when environment("DISPLAY") is { Length: > 0 } || environment("WAYLAND_DISPLAY") is { Length: > 0 } =>
             [
                 .. LinuxTerminals
-                .Where(terminal => isOnPath(terminal.Program))
-                .Select(terminal => isOnPath("setsid")
-                    ? new WindowLaunch("setsid", [terminal.Program, terminal.RunOption, .. tool])
-                    : new WindowLaunch(terminal.Program, [terminal.RunOption, .. tool]))
+                .Select(terminal => (Path: locate(terminal.Program), terminal.RunOption))
+                .Where(terminal => terminal.Path is not null)
+                .Select(terminal => locate("setsid") is { } setsid
+                    ? new WindowLaunch(setsid, [terminal.Path!, terminal.RunOption, .. tool])
+                    : new WindowLaunch(terminal.Path!, [terminal.RunOption, .. tool]))
             ],
             _ => []
         };

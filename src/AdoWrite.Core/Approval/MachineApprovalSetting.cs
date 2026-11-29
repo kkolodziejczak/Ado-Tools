@@ -46,11 +46,20 @@ public static partial class MachineApprovalSetting
     /// </summary>
     internal static bool OnlyAnAdministratorCanChange(string path) => OwnerId(path) == "0" && !UserCanWrite(path);
 
-    /// <summary>The numeric owner from stat(1), whose options differ between macOS and Linux.</summary>
+    /// <summary>
+    /// The numeric owner from stat(1), of the file a link points to, whose options differ between macOS and
+    /// Linux. stat comes from a system folder: one found on the agent's PATH, or in its working folder, could
+    /// say anything.
+    /// </summary>
     private static string? OwnerId(string path)
     {
-        var start = new ProcessStartInfo("stat") { RedirectStandardOutput = true, RedirectStandardError = true, UseShellExecute = false };
-        string[] arguments = OperatingSystem.IsMacOS() ? ["-f", "%u", path] : ["-c", "%u", path];
+        if (ApprovalWindowPlan.SystemProgram("stat", ["/usr/bin", "/bin"]) is not { } program)
+        {
+            return null;
+        }
+
+        var start = new ProcessStartInfo(program) { RedirectStandardOutput = true, RedirectStandardError = true, UseShellExecute = false };
+        string[] arguments = OperatingSystem.IsMacOS() ? ["-L", "-f", "%u", path] : ["-L", "-c", "%u", path];
         foreach (string argument in arguments)
         {
             start.ArgumentList.Add(argument);
@@ -64,14 +73,15 @@ public static partial class MachineApprovalSetting
                 return null;
             }
 
-            string owner = stat.StandardOutput.ReadToEnd().Trim();
-            if (!stat.WaitForExit(TimeSpan.FromSeconds(5)))
+            // Read while it runs, and give up after a while, so a stat that never ends can't hold the command.
+            Task<string> owner = stat.StandardOutput.ReadToEndAsync();
+            if (!stat.WaitForExit(TimeSpan.FromSeconds(5)) || !owner.Wait(TimeSpan.FromSeconds(1)))
             {
                 stat.Kill();
                 return null;
             }
 
-            return stat.ExitCode == 0 ? owner : null;
+            return stat.ExitCode == 0 ? owner.Result.Trim() : null;
         }
         catch (System.ComponentModel.Win32Exception)
         {

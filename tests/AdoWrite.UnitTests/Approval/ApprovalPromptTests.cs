@@ -155,6 +155,37 @@ public sealed class ApprovalPromptTests : IDisposable
     }
 
     [Fact]
+    public async Task Post_UsesTheTokenTheDryRunsShowedTheWriteFor_EvenIfTheVaultChangesMeanwhile()
+    {
+        string id = await Save("work-item", "comment", "7", "--body", "As me");
+        _factory.BeforeSession = session =>
+        {
+            if (session == 2)
+            {
+                _vault.Write(CredentialAccount.For(Fabricated.Organization), "someone-elses-token");
+            }
+        };
+
+        await Prompt(new ScriptedConsole(ConsoleKey.Enter), id);
+
+        Assert.Single(_session.FakeWorkItems.Added);
+        Assert.Equal("fabricated-token", _factory.Pat);
+    }
+
+    [Fact]
+    public async Task SliceTool_RunsOnlyItsOwnWrites()
+    {
+        string id = await Save("pr", "comment", "42", "--body", "Not for the work-item tool");
+        var console = new ScriptedConsole(ConsoleKey.Enter);
+        var workItemsOnly = new ApprovalRunner(new FixedConfigurationStore(), _factory, _vault, new FakeTokenOwners(), TimeProvider.System, resources: new HashSet<string> { "work-item" });
+
+        await new ApprovalPrompt(_pending, workItemsOnly, console, enterDelaySeconds: 0).RunAsync(id, CancellationToken.None);
+
+        Assert.Empty(_session.FakePullRequests.CreatedThreads);
+        Assert.Contains("writeNotInThisTool", console.LastScreen);
+    }
+
+    [Fact]
     public async Task FailedPost_IsReportedAsNotPosted()
     {
         string id = await Save("work-item", "comment", "7", "--body", "Will fail");
