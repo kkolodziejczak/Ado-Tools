@@ -162,8 +162,10 @@ internal sealed class WriteCommandContext(
                 cancellationToken);
         }
 
-        if (!window.Open(request.Id))
+        if (!window.Open(request.Id, cancellationToken))
         {
+            // Withdrawn because the command was stopped: it says cancelled, and nothing was posted.
+            cancellationToken.ThrowIfCancellationRequested();
             return await WriteErrorAsync(
                 kind,
                 new SearchError(
@@ -190,7 +192,8 @@ internal sealed class WriteCommandContext(
                 "Not posted yet. A window is open where the person the token belongs to reads it and presses Enter to post it, or cancels it. "
                     + "Don't assume it was posted: check later with ado-read.")],
             []);
-        await services.JsonOutput.WriteAsync(envelope, compact, cancellationToken);
+        // A window holds the write now, so the agent is told so even when it stopped the command meanwhile.
+        await services.JsonOutput.WriteAsync(envelope, compact, CancellationToken.None);
         return ExitCodes.Success;
     }
 

@@ -114,6 +114,22 @@ public sealed class ApprovalPromptTests : IDisposable
     }
 
     [Fact]
+    public async Task Enter_CountsOnlyAfterTheWriteWasShownForTwoSeconds()
+    {
+        string id = await Save("pr", "comment", "42", "--body", "Read me first");
+        var console = new ScriptedConsole(ConsoleKey.Enter);
+
+        await new ApprovalPrompt(_pending, Runner(), console).RunAsync(id, CancellationToken.None);
+
+        Assert.Equal([TimeSpan.FromSeconds(1), TimeSpan.FromSeconds(1)], console.Waits.Select(wait => wait.Duration));
+        Assert.All(console.Waits, wait => Assert.Contains("Read it first: Enter works in", wait.Screen));
+        Assert.All(console.Waits, wait => Assert.DoesNotContain(ApprovalScreen.ReadyKeys, wait.Screen));
+        Assert.Equal(0, console.Waits[^1].ReadsBefore);
+        Assert.True(console.Reads[0].DiscardedAfterLastDraw);
+        Assert.Single(_session.FakePullRequests.CreatedThreads);
+    }
+
+    [Fact]
     public async Task KeysTypedBeforeAScreenWasShown_NeverDecideIt()
     {
         string id = await Save("pr", "comment", "42", "--body", "Read me first");
@@ -131,7 +147,7 @@ public sealed class ApprovalPromptTests : IDisposable
         var console = new ScriptedConsole(ConsoleKey.Enter);
         var other = new FixedConfigurationStore { Organization = new Uri("https://dev.azure.com/second/") };
 
-        await new ApprovalPrompt(_pending, new ApprovalRunner(other, _factory, _vault, new FakeTokenOwners(), TimeProvider.System), console)
+        await new ApprovalPrompt(_pending, new ApprovalRunner(other, _factory, _vault, new FakeTokenOwners(), TimeProvider.System), console, enterDelaySeconds: 0)
             .RunAsync(id, CancellationToken.None);
 
         Assert.Empty(_session.FakeWorkItems.Added);
@@ -393,9 +409,11 @@ public sealed class ApprovalPromptTests : IDisposable
             Comments = [Fabricated.CommentBy(1, "Please rename this.", Fabricated.Reviewer)]
         });
 
+    /// <summary>The window without its pause before Enter counts, which <see cref="Enter_CountsOnlyAfterTheWriteWasShownForTwoSeconds"/> covers.</summary>
     private Task Prompt(ScriptedConsole console, string id) =>
-        new ApprovalPrompt(_pending, new ApprovalRunner(new FixedConfigurationStore(), _factory, _vault, new FakeTokenOwners(), TimeProvider.System), console)
-            .RunAsync(id, CancellationToken.None);
+        new ApprovalPrompt(_pending, Runner(), console, enterDelaySeconds: 0).RunAsync(id, CancellationToken.None);
+
+    private ApprovalRunner Runner() => new(new FixedConfigurationStore(), _factory, _vault, new FakeTokenOwners(), TimeProvider.System);
 
     /// <summary>Saves a write as an agent's command would, and returns its ID.</summary>
     private async Task<string> Save(params string[] args)
@@ -421,7 +439,7 @@ public sealed class ApprovalPromptTests : IDisposable
     {
         public string? Id { get; private set; }
 
-        public bool Open(string id)
+        public bool Open(string id, CancellationToken cancellationToken)
         {
             Id = id;
             return true;
@@ -454,6 +472,10 @@ public sealed class ApprovalPromptTests : IDisposable
         }
 
         public void DiscardTypedKeys() => _discardedSinceDraw = true;
+
+        public List<(TimeSpan Duration, string Screen, int ReadsBefore)> Waits { get; } = [];
+
+        public void Wait(TimeSpan duration) => Waits.Add((duration, LastScreen, Reads.Count));
 
         public void Draw(IReadOnlyList<ScreenLine> lines)
         {

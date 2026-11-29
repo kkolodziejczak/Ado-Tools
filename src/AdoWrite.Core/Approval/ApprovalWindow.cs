@@ -7,9 +7,10 @@ public interface IApprovalWindow
 {
     /// <summary>
     /// Opens a window for the write <paramref name="id"/> and waits until it has taken the write. False
-    /// when no window took it in time: then the write is withdrawn and nothing can post it.
+    /// when no window took it in time, or the command was cancelled first: then the write is withdrawn
+    /// and nothing can post it.
     /// </summary>
-    bool Open(string id);
+    bool Open(string id, CancellationToken cancellationToken);
 }
 
 /// <summary>
@@ -34,15 +35,15 @@ public sealed class ConsoleApprovalWindow(PendingWrites pending, TimeSpan? claim
 
     private readonly Func<string, IReadOnlyList<Func<bool>>> _launchers = launchers ?? Terminals;
 
-    public bool Open(string id)
+    public bool Open(string id, CancellationToken cancellationToken)
     {
         TimeSpan timeout = claimTimeout ?? DefaultClaimTimeout;
         IReadOnlyList<Func<bool>> ways = _launchers(id);
-        for (int index = 0; index < ways.Count; index++)
+        for (int index = 0; index < ways.Count && !cancellationToken.IsCancellationRequested; index++)
         {
             // A terminal that starts but never shows the window, for example one that exits at once, gives way to the next.
             TimeSpan wait = index == ways.Count - 1 || timeout < FallbackClaimTimeout ? timeout : FallbackClaimTimeout;
-            if (ways[index]() && WaitForClaim(id, wait))
+            if (ways[index]() && WaitForClaim(id, wait, cancellationToken))
             {
                 return true;
             }
@@ -53,7 +54,8 @@ public sealed class ConsoleApprovalWindow(PendingWrites pending, TimeSpan? claim
         return !pending.Withdraw(id);
     }
 
-    private bool WaitForClaim(string id, TimeSpan wait)
+    /// <summary>Stops at once when the command is cancelled, so the write is withdrawn before the process ends.</summary>
+    private bool WaitForClaim(string id, TimeSpan wait, CancellationToken cancellationToken)
     {
         var waited = Stopwatch.StartNew();
         while (waited.Elapsed < wait)
@@ -63,7 +65,10 @@ public sealed class ConsoleApprovalWindow(PendingWrites pending, TimeSpan? claim
                 return true;
             }
 
-            Thread.Sleep(ClaimPollInterval);
+            if (cancellationToken.WaitHandle.WaitOne(ClaimPollInterval))
+            {
+                break;
+            }
         }
 
         return pending.IsClaimed(id);

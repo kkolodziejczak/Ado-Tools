@@ -52,7 +52,8 @@ public static class ApprovalScreen
 
     /// <param name="preview">The dry-run envelope; null while it loads.</param>
     /// <param name="note">The error of a failed dry run or post, or what a posted write did.</param>
-    public static IReadOnlyList<ScreenLine> Render(ApprovalRequest request, PromptStage stage, JsonElement? preview, string? note = null)
+    /// <param name="enterIn">Seconds before Enter counts, while the write is shown to be read first.</param>
+    public static IReadOnlyList<ScreenLine> Render(ApprovalRequest request, PromptStage stage, JsonElement? preview, string? note = null, int enterIn = 0)
     {
         var lines = new List<ScreenLine>
         {
@@ -92,6 +93,7 @@ public static class ApprovalScreen
         lines.Add(new($"{Describe(request, preview)} · {request.Organization}", ScreenTone.Dim));
         lines.AddRange(stage switch
         {
+            PromptStage.Ready or PromptStage.Changed when enterIn > 0 => [new ScreenLine($"Read it first: Enter works in {enterIn}…", ScreenTone.Dim)],
             PromptStage.Ready or PromptStage.Changed => [new ScreenLine(ReadyKeys)],
             PromptStage.Posting => [new ScreenLine("Checking it is unchanged, then posting…", ScreenTone.Dim)],
             PromptStage.Posted => [new ScreenLine($"Done: {note}", ScreenTone.Posted), new ScreenLine(CloseKey)],

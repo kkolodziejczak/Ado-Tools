@@ -22,8 +22,15 @@ public sealed partial class PendingWrites(string directory, TimeProvider timePro
     /// <summary>Created once, by whichever comes first: the window (it shows the write) or the command (it withdraws it).</summary>
     private const string ClaimFile = "claim";
 
-    private const string ClaimedByWindow = "window";
+    /// <summary>A window's claim names its process, so cleanup can tell a window still open from one that was killed.</summary>
+    private const string ClaimedByWindow = "window:";
     private const string Withdrawn = "withdrawn";
+
+    /// <summary>A write left longer than this, by a killed window or a killed command, is deleted.</summary>
+    private static readonly TimeSpan AbandonedAfter = TimeSpan.FromDays(1);
+
+    /// <summary>Longer than any window takes to open: a write saved earlier was left behind, and no window takes it.</summary>
+    private static readonly TimeSpan ClaimableFor = TimeSpan.FromMinutes(5);
 
     private static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web) { WriteIndented = true };
 
@@ -36,12 +43,17 @@ public sealed partial class PendingWrites(string directory, TimeProvider timePro
     /// <summary>An ID this class made: only these name a folder, so no ID reaches outside <see cref="Directory"/>.</summary>
     public static bool IsValidId(string id) => IdPattern().IsMatch(id);
 
-    [GeneratedRegex("^[0-9]{8}-[0-9]{6}-[0-9a-f]{8}$")]
+    [GeneratedRegex(@"^[0-9]{8}-[0-9]{6}-[0-9a-f]{8}\z")]
     private static partial Regex IdPattern();
 
     /// <summary>Saves the parsed write command for <paramref name="organization"/>, with <paramref name="body"/> as its text when it has one.</summary>
     internal ApprovalRequest Save(string kind, ParseResult parseResult, string? body, Uri organization)
     {
+        if (!Path.IsPathRooted(Directory))
+        {
+            throw new IOException("This account has no home folder to keep the write in.");
+        }
+
         DateTimeOffset now = timeProvider.GetUtcNow();
         string id = now.ToString("yyyyMMdd-HHmmss", CultureInfo.InvariantCulture) + "-" + Convert.ToHexStringLower(RandomNumberGenerator.GetBytes(4));
         string folder = Folder(id);
@@ -77,16 +89,17 @@ public sealed partial class PendingWrites(string directory, TimeProvider timePro
 
     /// <summary>
     /// The window takes the write. Null when the command already withdrew it, another window took it, or
-    /// it is gone; a write taken but unreadable is deleted, since nothing could ever show it.
+    /// it is gone; a write taken but unreadable, or saved so long ago that its command no longer waits for
+    /// a window, is deleted, since nothing may show it.
     /// </summary>
     public ApprovalRequest? Claim(string id)
     {
-        if (!IsValidId(id) || !TryCreateClaim(id, ClaimedByWindow))
+        if (!IsValidId(id) || !Path.IsPathRooted(Directory) || !TryCreateClaim(id, ClaimedByWindow + Environment.ProcessId.ToString(CultureInfo.InvariantCulture)))
         {
             return null;
         }
 
-        ApprovalRequest? request = Read(id);
+        ApprovalRequest? request = Read(id) is { } read && timeProvider.GetUtcNow() - read.RequestedAtUtc <= ClaimableFor ? read : null;
         if (request is null)
         {
             Delete(id);
@@ -100,11 +113,12 @@ public sealed partial class PendingWrites(string directory, TimeProvider timePro
 
     /// <summary>
     /// Takes the write back because no window claimed it, and deletes it. False when a window claimed it
-    /// first: then it stays, and the window decides.
+    /// first: then it stays, and the window decides. A claim that can't be written because the write is
+    /// gone, or the disk refused it, is no window either.
     /// </summary>
     public bool Withdraw(string id)
     {
-        if (!TryCreateClaim(id, Withdrawn))
+        if (!TryCreateClaim(id, Withdrawn) && IsClaimed(id))
         {
             return false;
         }
@@ -121,12 +135,16 @@ public sealed partial class PendingWrites(string directory, TimeProvider timePro
         return true;
     }
 
-    /// <summary>Deletes the write with its copies. Deleting one that is gone is fine.</summary>
+    /// <summary>
+    /// Deletes the write with its copies. The request goes first, and the claim with the folder last, so a
+    /// delete that stops part-way leaves nothing a window could claim and show. Deleting one that is gone is fine.
+    /// </summary>
     public void Delete(string id)
     {
         string folder = Folder(id);
         if (IsValidId(id) && System.IO.Directory.Exists(folder))
         {
+            File.Delete(Path.Combine(folder, RequestFile));
             System.IO.Directory.Delete(folder, recursive: true);
         }
     }
@@ -134,25 +152,61 @@ public sealed partial class PendingWrites(string directory, TimeProvider timePro
     private string Folder(string id) => Path.Combine(Directory, id);
 
     /// <summary>
-    /// Deletes writes claimed more than a day ago: their window closed without cleaning up, for example
-    /// with its close button or Ctrl+C, and nothing can show them again.
+    /// Deletes writes left for more than a day: claimed by a window that was closed without cleaning up,
+    /// for example with its close button, or saved by a command that was killed before a window took it.
+    /// A window still open keeps its write, however long the person takes.
     /// </summary>
     private void DeleteAbandoned(DateTimeOffset now)
     {
         foreach (string folder in System.IO.Directory.EnumerateDirectories(Directory))
         {
-            string claim = Path.Combine(folder, ClaimFile);
-            if (IsValidId(Path.GetFileName(folder)) && File.Exists(claim) && now - File.GetLastWriteTimeUtc(claim) > TimeSpan.FromDays(1))
+            string id = Path.GetFileName(folder);
+            try
             {
-                try
+                if (IsValidId(id) && IsAbandoned(folder, id, now))
                 {
-                    System.IO.Directory.Delete(folder, recursive: true);
-                }
-                catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
-                {
-                    // Tried again with the next write.
+                    Delete(id);
                 }
             }
+            catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+            {
+                // Tried again with the next write.
+            }
+        }
+    }
+
+    private static bool IsAbandoned(string folder, string id, DateTimeOffset now)
+    {
+        string claim = Path.Combine(folder, ClaimFile);
+        if (!File.Exists(claim))
+        {
+            return now - SavedAt(id) > AbandonedAfter;
+        }
+
+        return now - File.GetLastWriteTimeUtc(claim) > AbandonedAfter && !IsOpenWindow(File.ReadAllText(claim));
+    }
+
+    /// <summary>When the write was saved, from its ID.</summary>
+    private static DateTimeOffset SavedAt(string id) =>
+        DateTimeOffset.ParseExact(id[..15], "yyyyMMdd-HHmmss", CultureInfo.InvariantCulture, DateTimeStyles.AssumeUniversal);
+
+    /// <summary>Whether the claim names a window whose process still runs.</summary>
+    private static bool IsOpenWindow(string claim)
+    {
+        if (!claim.StartsWith(ClaimedByWindow, StringComparison.Ordinal)
+            || !int.TryParse(claim.AsSpan(ClaimedByWindow.Length), NumberStyles.None, CultureInfo.InvariantCulture, out int processId))
+        {
+            return false;
+        }
+
+        try
+        {
+            using var process = System.Diagnostics.Process.GetProcessById(processId);
+            return !process.HasExited;
+        }
+        catch (Exception exception) when (exception is ArgumentException or InvalidOperationException or System.ComponentModel.Win32Exception)
+        {
+            return false;
         }
     }
 
@@ -264,7 +318,8 @@ public sealed partial class PendingWrites(string directory, TimeProvider timePro
     {
         "--body" or "--body-file" or "--dry-run" => [],
         "--attach" => values.SelectMany(path => Pair("--attach", storeAttachment(Path.GetFullPath(path)))),
-        "--config" => values.SelectMany(path => Pair("--config", Path.GetFullPath(path))),
+        // A blank path means the default configuration, which the window loads by itself.
+        "--config" => values.Where(path => !string.IsNullOrWhiteSpace(path)).SelectMany(path => Pair("--config", Path.GetFullPath(path))),
         _ when values.Length == 0 => [option.Name],
         _ => values.SelectMany(value => Pair(option.Name, value))
     };

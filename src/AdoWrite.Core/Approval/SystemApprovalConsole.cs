@@ -17,6 +17,8 @@ public sealed class SystemApprovalConsole : IApprovalConsole
         }
     }
 
+    public void Wait(TimeSpan duration) => Thread.Sleep(duration);
+
     public void Draw(IReadOnlyList<ScreenLine> lines)
     {
         Console.OutputEncoding = Encoding.UTF8;
