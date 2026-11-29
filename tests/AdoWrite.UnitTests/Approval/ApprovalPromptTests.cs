@@ -2,7 +2,9 @@ using System.Text.Json;
 using AdoRead.Commands;
 using AdoRead.Credentials;
 using AdoRead.Output;
+using AdoWrite.AzureDevOps;
 using AdoWrite.Commands;
+using Microsoft.TeamFoundation.Policy.WebApi;
 using Microsoft.TeamFoundation.SourceControl.WebApi;
 
 namespace AdoWrite.UnitTests.Approval;
@@ -153,6 +155,146 @@ public sealed class ApprovalPromptTests : IDisposable
 
         Assert.Contains("Not posted, or only partly", console.LastScreen);
         Assert.DoesNotContain("Done: ", console.LastScreen);
+    }
+
+    [Fact]
+    public async Task AttachmentChangedAfterTheLastDryRun_IsNotPosted()
+    {
+        string chart = Path.Combine(Directory.CreateDirectory(Path.Combine(_root, "agent")).FullName, "chart.png");
+        await File.WriteAllBytesAsync(chart, [1, 2, 3]);
+        string id = await Save("work-item", "comment", "7", "--body", "See chart", "--attach", chart);
+        string copy = Assert.Single(Directory.GetFiles(Path.Combine(_root, id, "attachments"), "*", SearchOption.AllDirectories));
+        // The second dry run has read the copy when its session opens; the post reads it again.
+        _factory.BeforeSession = session =>
+        {
+            if (session == 2)
+            {
+                File.WriteAllBytes(copy, [6, 6, 6]);
+            }
+        };
+        var console = new ScriptedConsole(ConsoleKey.Enter);
+
+        await Prompt(console, id);
+
+        Assert.Empty(_session.FakeWorkItems.Uploads);
+        Assert.Empty(_session.FakeWorkItems.Added);
+        Assert.Contains("attachmentChanged", console.LastScreen);
+    }
+
+    [Fact]
+    public async Task ExistingPullRequest_ThatIsGoneBeforeThePost_IsNotCreated()
+    {
+        _session.FakeCreation.Active.Add(new GitPullRequest
+        {
+            PullRequestId = 77,
+            Title = "Earlier",
+            SourceRefName = "refs/heads/feature/retry",
+            TargetRefName = "refs/heads/main"
+        });
+        string id = await Save("pr", "create", "--project", Fabricated.Project, "--repository", Fabricated.Repository, "--source", "feature/retry", "--title", "Retry", "--body", "Never shown");
+        _factory.BeforeSession = session =>
+        {
+            if (session == 3)
+            {
+                _session.FakeCreation.Active.Clear();
+            }
+        };
+        var console = new ScriptedConsole(ConsoleKey.Enter);
+
+        await Prompt(console, id);
+
+        Assert.Contains("already", console.Screens[1]);
+        Assert.Empty(_session.FakeCreation.Created);
+        Assert.Contains("nothing was sent", console.LastScreen);
+    }
+
+    [Fact]
+    public async Task NamedBuildShownInProgress_ThatFinishesBeforeThePost_IsNotRequeued()
+    {
+        Guid running = Guid.Parse("00000000-0000-0000-0000-00000000e001");
+        Guid expired = Guid.Parse("00000000-0000-0000-0000-00000000e002");
+        _session.FakeReviews.Evaluations.AddRange(
+        [
+            FakePullRequestReviewClient.Build(running, PolicyEvaluationStatus.Running, """{"buildId":504}""", "CI"),
+            FakePullRequestReviewClient.Build(expired, PolicyEvaluationStatus.Approved, """{"isExpired":true,"buildId":501}""", "Lint")
+        ]);
+        string id = await Save("pr", "requeue", "42", "--evaluation", running.ToString(), "--evaluation", expired.ToString());
+        _factory.BeforeSession = session =>
+        {
+            if (session == 3)
+            {
+                _session.FakeReviews.Evaluations[0] = FakePullRequestReviewClient.Build(running, PolicyEvaluationStatus.Rejected, """{"isExpired":false,"buildId":504}""", "CI");
+            }
+        };
+
+        await Prompt(new ScriptedConsole(ConsoleKey.Enter), id);
+
+        Assert.Equal([expired], _session.FakeReviews.Requeued.Select(requeue => requeue.EvaluationId));
+    }
+
+    [Fact]
+    public async Task LineComment_OnAPullRequestThatGotNewChangesBeforeThePost_IsNotPosted()
+    {
+        string id = await Save("pr", "comment", "42", "--file", "/src/App.cs", "--line", "2", "--body", "Why twice?");
+        _factory.BeforeSession = session =>
+        {
+            if (session == 3)
+            {
+                _session.FakePullRequests.Iterations.Add(new GitPullRequestIteration
+                {
+                    Id = 4,
+                    SourceRefCommit = new GitCommitRef { CommitId = Fabricated.SourceCommit },
+                    CommonRefCommit = new GitCommitRef { CommitId = Fabricated.BaseCommit }
+                });
+            }
+        };
+        var console = new ScriptedConsole(ConsoleKey.Enter);
+
+        await Prompt(console, id);
+
+        Assert.Empty(_session.FakePullRequests.CreatedThreads);
+        Assert.Contains("iterationChanged", console.LastScreen);
+    }
+
+    [Fact]
+    public async Task MentionedPerson_IsPostedAsTheIdentityTheDryRunShowed()
+    {
+        string id = await Save("work-item", "comment", "7", "--body", "Please look", "--mention", "reviewer@example.com");
+        _factory.BeforeSession = session =>
+        {
+            if (session == 3)
+            {
+                _session.FakePeople.Matches["reviewer@example.com"] = [new Person(Guid.Parse("00000000-0000-0000-0000-00000000bad1"), "Someone Else")];
+            }
+        };
+
+        await Prompt(new ScriptedConsole(ConsoleKey.Enter), id);
+
+        string posted = Assert.Single(_session.FakeWorkItems.Added).Markdown;
+        Assert.Contains(Fabricated.Reviewer.Id.ToString("D").ToUpperInvariant(), posted);
+        Assert.DoesNotContain("BAD1", posted);
+    }
+
+    [Theory]
+    [InlineData("--body-file=BODY")]
+    [InlineData("--body-file:BODY")]
+    [InlineData("--attach=BODY")]
+    [InlineData("--attach:BODY")]
+    [InlineData("--attach")]
+    [InlineData(null)]
+    public async Task HandWrittenRequest_ThatReadsAFileOutsideItsFolder_IsNeverShown(string? argument)
+    {
+        string body = Path.Combine(Directory.CreateDirectory(Path.Combine(_root, "agent")).FullName, "body.md");
+        await File.WriteAllTextAsync(body, "Shown text");
+        string id = "20260101-000000-0123abcd";
+        Directory.CreateDirectory(Path.Combine(_root, id));
+        string?[] arguments = argument is null ? ["7", "--body=Hi", null] : ["7", "--body=Hi", .. argument.Replace("BODY", body, StringComparison.Ordinal).Split(' ')];
+        await File.WriteAllTextAsync(
+            Path.Combine(_root, id, "request.json"),
+            JsonSerializer.Serialize(new { id, kind = "workItemComment", arguments, organization = Fabricated.Organization, requestedAtUtc = DateTimeOffset.UtcNow }));
+
+        Assert.Null(_pending.Claim(id));
+        Assert.False(Directory.Exists(Path.Combine(_root, id)));
     }
 
     [Fact]

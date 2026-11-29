@@ -41,7 +41,7 @@ internal sealed class PullRequestCommenter(IPullRequestCommentClient client, IPe
             };
         }
 
-        LineAnchor? anchor = lines is null ? null : await AnchorAsync(location, lines, cancellationToken);
+        LineAnchor? anchor = lines is null ? null : await AnchorAsync(location, lines, draft.ApprovedIterationId, cancellationToken);
         ComposedComment comment = await _composer.ComposeAsync(
             draft,
             key,
@@ -169,7 +169,8 @@ internal sealed class PullRequestCommenter(IPullRequestCommentClient client, IPe
     /// request's "all changes" view shows it. The file must be changed by the pull request and have the
     /// selected lines on the chosen side.
     /// </summary>
-    private async Task<LineAnchor> AnchorAsync(PullRequestLocation location, LineSelection lines, CancellationToken cancellationToken)
+    /// <param name="approvedIteration">The iteration the person approved the comment on, if it was approved; another one refuses it.</param>
+    private async Task<LineAnchor> AnchorAsync(PullRequestLocation location, LineSelection lines, int? approvedIteration, CancellationToken cancellationToken)
     {
         IReadOnlyList<GitPullRequestIteration> iterations = await AzureDevOpsCall.RunAsync(
             () => client.GetIterationsAsync(location, cancellationToken),
@@ -177,6 +178,13 @@ internal sealed class PullRequestCommenter(IPullRequestCommentClient client, IPe
         GitPullRequestIteration latest = iterations.Where(iteration => iteration.Id is not null).MaxBy(iteration => iteration.Id)
             ?? throw WriteException.Rejected("noIterations", $"Pull request {location.PullRequestId} has no iterations to comment on.");
         int iterationId = latest.Id!.Value;
+        if (approvedIteration is { } approved && approved != iterationId)
+        {
+            throw WriteException.Rejected(
+                "iterationChanged",
+                $"Pull request {location.PullRequestId} got new changes (iteration {iterationId}) after you approved the comment on iteration {approved}, so nothing was posted. Ask for it again.");
+        }
+
         IReadOnlyList<GitPullRequestChange> changes = await AzureDevOpsCall.RunAsync(
             () => client.GetChangesAsync(location, iterationId, cancellationToken),
             cancellationToken);

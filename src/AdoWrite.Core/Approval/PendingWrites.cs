@@ -17,6 +17,7 @@ namespace AdoWrite.Approval;
 public sealed partial class PendingWrites(string directory, TimeProvider timeProvider)
 {
     private const string RequestFile = "request.json";
+    private const string AttachmentsFolder = "attachments";
 
     /// <summary>Created once, by whichever comes first: the window (it shows the write) or the command (it withdraws it).</summary>
     private const string ClaimFile = "claim";
@@ -58,7 +59,7 @@ public sealed partial class PendingWrites(string directory, TimeProvider timePro
                     throw new IOException($"The --attach file '{Path.GetFileName(path)}' grew past {CommentAttachment.MaxBytes / (1024 * 1024)} MB after it was checked.");
                 }
 
-                string copy = Path.Combine(folder, "attachments", (attachments++).ToString(CultureInfo.InvariantCulture), Path.GetFileName(path));
+                string copy = Path.Combine(folder, AttachmentsFolder, (attachments++).ToString(CultureInfo.InvariantCulture), Path.GetFileName(path));
                 System.IO.Directory.CreateDirectory(Path.GetDirectoryName(copy)!);
                 File.Copy(path, copy);
                 return copy;
@@ -178,15 +179,40 @@ public sealed partial class PendingWrites(string directory, TimeProvider timePro
             { Kind: not null, Arguments: not null, Organization: not null } request
                 && request.Id == id
                 && ApprovalRequest.IsKnownKind(request.Kind)
-                // Saved arguments are parsed tokens: a dry-run flag or a response file (@file), which the parser
-                // would read again on every run, can only come from a hand-written request.
-                && !request.Arguments.Any(argument => argument.StartsWith("--dry-run", StringComparison.Ordinal) || argument.StartsWith('@'))
+                && request.Arguments.All(argument => IsFrozen(argument, Path.Combine(Folder(id), AttachmentsFolder)))
                     ? request
                     : null;
         }
         catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or JsonException)
         {
             return null;
+        }
+    }
+
+    /// <summary>
+    /// Whether <paramref name="argument"/> is a token <see cref="Freeze"/> makes. Anything else, such as a
+    /// dry-run flag, a response file (<c>@file</c>), <c>--body-file</c> or a file attached from outside
+    /// the write's folder, can only come from a hand-written request, and every run would read it again.
+    /// </summary>
+    private static bool IsFrozen(string? argument, string attachments) => argument switch
+    {
+        null => false,
+        _ when argument.StartsWith('@') => false,
+        _ when argument.StartsWith("--dry-run", StringComparison.Ordinal) || argument.StartsWith("--body-file", StringComparison.Ordinal) => false,
+        _ when argument.StartsWith("--attach", StringComparison.Ordinal) =>
+            argument.StartsWith("--attach=", StringComparison.Ordinal) && IsInside(argument["--attach=".Length..], attachments),
+        _ => true
+    };
+
+    private static bool IsInside(string path, string folder)
+    {
+        try
+        {
+            return Path.GetFullPath(path).StartsWith(Path.GetFullPath(folder) + Path.DirectorySeparatorChar, StringComparison.Ordinal);
+        }
+        catch (Exception exception) when (exception is ArgumentException or NotSupportedException or PathTooLongException)
+        {
+            return false;
         }
     }
 

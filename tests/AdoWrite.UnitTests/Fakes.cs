@@ -518,8 +518,14 @@ internal sealed class FakeWriteSessionFactory(FakeWriteSession session) : IAdoWr
     /// <summary>Thrown by <see cref="Create"/>, as the SDK does when it connects with a token Azure DevOps refuses.</summary>
     public Exception? CreateFailure { get; set; }
 
+    /// <summary>Called with the number of each session, from 1, before it is handed out: a run reaches it after reading its input.</summary>
+    public Action<int>? BeforeSession { get; set; }
+
+    private int _sessions;
+
     public IAdoWriteSession Create(Uri organizationUrl, string pat)
     {
+        BeforeSession?.Invoke(++_sessions);
         Pat = pat;
         OrganizationUrl = organizationUrl;
         return CreateFailure is null ? session : throw CreateFailure;

@@ -40,6 +40,8 @@ public sealed class ApprovalRunner(
                 $"The configuration now points to {configuration.OrganizationUrl}, but this write was requested for {request.Organization}. Nothing was posted.");
         }
 
+        // The post sends only what the person approved; a dry run sends nothing either way.
+        WriteApproval approval = !preview && request.Approved is { } plan ? WriteApproval.Approved(plan) : WriteApproval.Granted;
         using var output = new StringWriter();
         CommandApplication application = new ToolComposition(
                 // The command uses the configuration checked here, so a change on disk can't redirect it.
@@ -52,8 +54,8 @@ public sealed class ApprovalRunner(
             .CreateUmbrella(
                 "ado-write",
                 [
-                    PullRequestWriteModule.Create(sessionFactory, WriteApproval.Granted),
-                    WorkItemCommentModule.Create(sessionFactory, WriteApproval.Granted)
+                    PullRequestWriteModule.Create(sessionFactory, approval),
+                    WorkItemCommentModule.Create(sessionFactory, approval)
                 ]);
         // The window's own options come first, so no saved argument, even one left waiting for a value, can take them.
         string[] arguments = [.. request.Command, .. preview ? ["--dry-run"] : Array.Empty<string>(), "--compact", .. request.Arguments];

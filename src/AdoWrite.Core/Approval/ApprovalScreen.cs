@@ -73,6 +73,12 @@ public static class ApprovalScreen
             lines.Add(new(string.Empty));
         }
 
+        if (stage is PromptStage.Ready or PromptStage.Changed && preview is { } planned && request.Pinned(planned) is null)
+        {
+            lines.Add(new("Nothing would change: it already exists, is already set, or no build needs a requeue. Enter sends nothing.", ScreenTone.Warning));
+            lines.Add(new(string.Empty));
+        }
+
         lines.AddRange(stage switch
         {
             PromptStage.Loading => [new ScreenLine("Running the dry run…", ScreenTone.Dim)],
