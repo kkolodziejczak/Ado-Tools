@@ -11,6 +11,9 @@ public interface IPeopleDirectory
 
     /// <summary>Active people whose mail address or account name matches <paramref name="value"/>.</summary>
     Task<IReadOnlyList<Person>> FindAsync(string value, CancellationToken cancellationToken);
+
+    /// <summary>The person with this identity ID, or null when Azure DevOps knows none.</summary>
+    Task<Person?> GetAsync(Guid id, CancellationToken cancellationToken);
 }
 
 public sealed record Person(Guid Id, string DisplayName);
@@ -37,5 +40,17 @@ public sealed class SdkPeopleDirectory(VssConnection connection, IdentityHttpCli
             .Where(identity => identity is { IsActive: true })
             .Select(identity => new Person(identity.Id, identity.DisplayName))
             .ToArray();
+    }
+
+    public async Task<Person?> GetAsync(Guid id, CancellationToken cancellationToken)
+    {
+        IdentitiesCollection matches = await identities.ReadIdentitiesAsync(
+            [id],
+            QueryMembership.None,
+            propertyNameFilters: null,
+            includeRestrictedVisibility: false,
+            userState: null,
+            cancellationToken);
+        return matches.FirstOrDefault(identity => identity is not null) is { } identity ? new Person(identity.Id, identity.DisplayName) : null;
     }
 }

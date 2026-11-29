@@ -17,12 +17,20 @@ namespace AdoWrite.Approval;
 public sealed partial class PendingWrites(string directory, TimeProvider timeProvider)
 {
     private const string RequestFile = "request.json";
+    private const string AttachmentsFolder = "attachments";
 
     /// <summary>Created once, by whichever comes first: the window (it shows the write) or the command (it withdraws it).</summary>
     private const string ClaimFile = "claim";
 
-    private const string ClaimedByWindow = "window";
+    /// <summary>A window's claim names its process, so cleanup can tell a window still open from one that was killed.</summary>
+    private const string ClaimedByWindow = "window:";
     private const string Withdrawn = "withdrawn";
+
+    /// <summary>A write left longer than this, by a killed window or a killed command, is deleted.</summary>
+    private static readonly TimeSpan AbandonedAfter = TimeSpan.FromDays(1);
+
+    /// <summary>Longer than any window takes to open: a write saved earlier was left behind, and no window takes it.</summary>
+    private static readonly TimeSpan ClaimableFor = TimeSpan.FromMinutes(5);
 
     private static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web) { WriteIndented = true };
 
@@ -35,12 +43,17 @@ public sealed partial class PendingWrites(string directory, TimeProvider timePro
     /// <summary>An ID this class made: only these name a folder, so no ID reaches outside <see cref="Directory"/>.</summary>
     public static bool IsValidId(string id) => IdPattern().IsMatch(id);
 
-    [GeneratedRegex("^[0-9]{8}-[0-9]{6}-[0-9a-f]{8}$")]
+    [GeneratedRegex(@"^[0-9]{8}-[0-9]{6}-[0-9a-f]{8}\z")]
     private static partial Regex IdPattern();
 
     /// <summary>Saves the parsed write command for <paramref name="organization"/>, with <paramref name="body"/> as its text when it has one.</summary>
     internal ApprovalRequest Save(string kind, ParseResult parseResult, string? body, Uri organization)
     {
+        if (!Path.IsPathRooted(Directory))
+        {
+            throw new IOException("This account has no home folder to keep the write in.");
+        }
+
         DateTimeOffset now = timeProvider.GetUtcNow();
         string id = now.ToString("yyyyMMdd-HHmmss", CultureInfo.InvariantCulture) + "-" + Convert.ToHexStringLower(RandomNumberGenerator.GetBytes(4));
         string folder = Folder(id);
@@ -58,7 +71,7 @@ public sealed partial class PendingWrites(string directory, TimeProvider timePro
                     throw new IOException($"The --attach file '{Path.GetFileName(path)}' grew past {CommentAttachment.MaxBytes / (1024 * 1024)} MB after it was checked.");
                 }
 
-                string copy = Path.Combine(folder, "attachments", (attachments++).ToString(CultureInfo.InvariantCulture), Path.GetFileName(path));
+                string copy = Path.Combine(folder, AttachmentsFolder, (attachments++).ToString(CultureInfo.InvariantCulture), Path.GetFileName(path));
                 System.IO.Directory.CreateDirectory(Path.GetDirectoryName(copy)!);
                 File.Copy(path, copy);
                 return copy;
@@ -76,19 +89,27 @@ public sealed partial class PendingWrites(string directory, TimeProvider timePro
 
     /// <summary>
     /// The window takes the write. Null when the command already withdrew it, another window took it, or
-    /// it is gone; a write taken but unreadable is deleted, since nothing could ever show it.
+    /// it is gone; a write taken but unreadable, or saved so long ago that its command no longer waits for
+    /// a window, is deleted, since nothing may show it.
     /// </summary>
     public ApprovalRequest? Claim(string id)
     {
-        if (!IsValidId(id) || !TryCreateClaim(id, ClaimedByWindow))
+        if (!IsValidId(id) || !Path.IsPathRooted(Directory) || !TryCreateClaim(id, ClaimedByWindow + Environment.ProcessId.ToString(CultureInfo.InvariantCulture)))
         {
             return null;
         }
 
-        ApprovalRequest? request = Read(id);
+        ApprovalRequest? request = Read(id) is { } read && timeProvider.GetUtcNow() - read.RequestedAtUtc <= ClaimableFor ? read : null;
         if (request is null)
         {
-            Delete(id);
+            try
+            {
+                Delete(id);
+            }
+            catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+            {
+                // The claim stays, so nothing can show it, and cleanup deletes it after a day.
+            }
         }
 
         return request;
@@ -99,11 +120,12 @@ public sealed partial class PendingWrites(string directory, TimeProvider timePro
 
     /// <summary>
     /// Takes the write back because no window claimed it, and deletes it. False when a window claimed it
-    /// first: then it stays, and the window decides.
+    /// first: then it stays, and the window decides. A claim that can't be written because the write is
+    /// gone, or the disk refused it, is no window either.
     /// </summary>
     public bool Withdraw(string id)
     {
-        if (!TryCreateClaim(id, Withdrawn))
+        if (!TryCreateClaim(id, Withdrawn) && IsClaimed(id))
         {
             return false;
         }
@@ -120,38 +142,90 @@ public sealed partial class PendingWrites(string directory, TimeProvider timePro
         return true;
     }
 
-    /// <summary>Deletes the write with its copies. Deleting one that is gone is fine.</summary>
+    /// <summary>
+    /// Deletes the write with its copies. The request goes first, and the claim with the folder last, so a
+    /// delete that stops part-way leaves nothing a window could claim and show. Deleting one that is gone is fine.
+    /// </summary>
     public void Delete(string id)
     {
         string folder = Folder(id);
-        if (IsValidId(id) && System.IO.Directory.Exists(folder))
+        if (!IsValidId(id) || !System.IO.Directory.Exists(folder))
         {
-            System.IO.Directory.Delete(folder, recursive: true);
+            return;
         }
+
+        // A linked folder is not one this class made: only the link goes, never what it points to.
+        if (new DirectoryInfo(folder).LinkTarget is not null)
+        {
+            System.IO.Directory.Delete(folder);
+            return;
+        }
+
+        File.Delete(Path.Combine(folder, RequestFile));
+        System.IO.Directory.Delete(folder, recursive: true);
     }
 
     private string Folder(string id) => Path.Combine(Directory, id);
 
     /// <summary>
-    /// Deletes writes claimed more than a day ago: their window closed without cleaning up, for example
-    /// with its close button or Ctrl+C, and nothing can show them again.
+    /// Deletes writes left for more than a day: claimed by a window that was closed without cleaning up,
+    /// for example with its close button, or saved by a command that was killed before a window took it.
+    /// A window still open keeps its write, however long the person takes.
     /// </summary>
     private void DeleteAbandoned(DateTimeOffset now)
     {
         foreach (string folder in System.IO.Directory.EnumerateDirectories(Directory))
         {
-            string claim = Path.Combine(folder, ClaimFile);
-            if (IsValidId(Path.GetFileName(folder)) && File.Exists(claim) && now - File.GetLastWriteTimeUtc(claim) > TimeSpan.FromDays(1))
+            string id = Path.GetFileName(folder);
+            try
             {
-                try
+                if (IsValidId(id) && IsAbandoned(folder, id, now))
                 {
-                    System.IO.Directory.Delete(folder, recursive: true);
-                }
-                catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
-                {
-                    // Tried again with the next write.
+                    Delete(id);
                 }
             }
+            catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+            {
+                // Tried again with the next write.
+            }
+        }
+    }
+
+    private static bool IsAbandoned(string folder, string id, DateTimeOffset now)
+    {
+        string claim = Path.Combine(folder, ClaimFile);
+        if (!File.Exists(claim))
+        {
+            // A name that is no real date can't be a write this class saved; it is left alone.
+            return SavedAt(id) is { } saved && now - saved > AbandonedAfter;
+        }
+
+        return now - File.GetLastWriteTimeUtc(claim) > AbandonedAfter && !IsOpenWindow(File.ReadAllText(claim));
+    }
+
+    /// <summary>When the write was saved, from its ID; null when the ID names no real date.</summary>
+    private static DateTimeOffset? SavedAt(string id) =>
+        DateTimeOffset.TryParseExact(id[..15], "yyyyMMdd-HHmmss", CultureInfo.InvariantCulture, DateTimeStyles.AssumeUniversal, out DateTimeOffset saved)
+            ? saved
+            : null;
+
+    /// <summary>Whether the claim names a window whose process still runs.</summary>
+    private static bool IsOpenWindow(string claim)
+    {
+        if (!claim.StartsWith(ClaimedByWindow, StringComparison.Ordinal)
+            || !int.TryParse(claim.AsSpan(ClaimedByWindow.Length), NumberStyles.None, CultureInfo.InvariantCulture, out int processId))
+        {
+            return false;
+        }
+
+        try
+        {
+            using var process = System.Diagnostics.Process.GetProcessById(processId);
+            return !process.HasExited;
+        }
+        catch (Exception exception) when (exception is ArgumentException or InvalidOperationException or System.ComponentModel.Win32Exception)
+        {
+            return false;
         }
     }
 
@@ -178,13 +252,77 @@ public sealed partial class PendingWrites(string directory, TimeProvider timePro
             { Kind: not null, Arguments: not null, Organization: not null } request
                 && request.Id == id
                 && ApprovalRequest.IsKnownKind(request.Kind)
-                && !request.Arguments.Any(argument => argument.StartsWith("--dry-run", StringComparison.Ordinal))
+                && IsFrozen(request.Arguments, Path.Combine(Folder(id), AttachmentsFolder))
                     ? request
                     : null;
         }
         catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or JsonException)
         {
             return null;
+        }
+    }
+
+    /// <summary>
+    /// Whether <paramref name="arguments"/> are tokens <see cref="Freeze"/> makes: the positional ID or URL
+    /// first, then options as <c>--name=value</c>, a bare <c>--flag</c>, or <c>--name</c> followed by an
+    /// empty value. Anything else can only come from a hand-written request: a dry-run flag, a response
+    /// file (<c>@file</c>), <c>--body-file</c> or a file attached from outside the write's folder, which
+    /// every run would read again, or another spelling of an option (<c>--name:value</c>, a value as its
+    /// own token), which the pinning of the approved write would miss.
+    /// </summary>
+    private static bool IsFrozen(IReadOnlyList<string?> arguments, string attachments)
+    {
+        bool inOptions = false;
+        for (int index = 0; index < arguments.Count; index++)
+        {
+            string? argument = arguments[index];
+            if (argument is null || argument.StartsWith('@'))
+            {
+                return false;
+            }
+
+            if (!argument.StartsWith('-'))
+            {
+                if (inOptions && !(argument.Length == 0 && arguments[index - 1] is { } name && !name.Contains('=', StringComparison.Ordinal)))
+                {
+                    return false;
+                }
+
+                continue;
+            }
+
+            inOptions = true;
+            if (!IsFrozenOption(argument, attachments))
+            {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    private static bool IsFrozenOption(string argument, string attachments) => argument switch
+    {
+        _ when !OptionPattern().IsMatch(argument) => false,
+        _ when argument.StartsWith("--dry-run", StringComparison.Ordinal) || argument.StartsWith("--body-file", StringComparison.Ordinal) => false,
+        _ when argument.StartsWith("--attach", StringComparison.Ordinal) =>
+            argument.StartsWith("--attach=", StringComparison.Ordinal) && IsInside(argument["--attach=".Length..], attachments),
+        _ => true
+    };
+
+    /// <summary>An option's name as the commands spell it, alone or followed by <c>=</c>.</summary>
+    [GeneratedRegex("^--[a-z][a-z-]*(=|$)")]
+    private static partial Regex OptionPattern();
+
+    private static bool IsInside(string path, string folder)
+    {
+        try
+        {
+            return Path.GetFullPath(path).StartsWith(Path.GetFullPath(folder) + Path.DirectorySeparatorChar, StringComparison.Ordinal);
+        }
+        catch (Exception exception) when (exception is ArgumentException or NotSupportedException or PathTooLongException)
+        {
+            return false;
         }
     }
 
@@ -226,7 +364,7 @@ public sealed partial class PendingWrites(string directory, TimeProvider timePro
 
         if (body is not null)
         {
-            options.Add("--body=" + body);
+            options.AddRange(Pair("--body", body));
         }
 
         return [.. positional, .. options];
@@ -235,9 +373,17 @@ public sealed partial class PendingWrites(string directory, TimeProvider timePro
     private static IEnumerable<string> FreezeOption(Option option, string[] values, Func<string, string> storeAttachment) => option.Name switch
     {
         "--body" or "--body-file" or "--dry-run" => [],
-        "--attach" => values.Select(path => "--attach=" + storeAttachment(Path.GetFullPath(path))),
-        "--config" => values.Select(path => "--config=" + Path.GetFullPath(path)),
+        "--attach" => values.SelectMany(path => Pair("--attach", storeAttachment(Path.GetFullPath(path)))),
+        // A blank path means the default configuration, which the window loads by itself.
+        "--config" => values.Where(path => !string.IsNullOrWhiteSpace(path)).SelectMany(path => Pair("--config", Path.GetFullPath(path))),
         _ when values.Length == 0 => [option.Name],
-        _ => values.Select(value => option.Name + "=" + value)
+        _ => values.SelectMany(value => Pair(option.Name, value))
     };
+
+    /// <summary>
+    /// <c>--name=value</c>, or <c>--name</c> and an empty token for an empty value: the parser reads a
+    /// bare <c>--name=</c> as an option still waiting for its value and takes the next token, which could
+    /// be the window's <c>--dry-run</c>.
+    /// </summary>
+    private static string[] Pair(string name, string value) => value.Length == 0 ? [name, string.Empty] : [name + "=" + value];
 }

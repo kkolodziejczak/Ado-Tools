@@ -12,6 +12,6 @@ var application = new ToolComposition(
     toolKind: ToolKind.Write).CreateSlice(
     "ado-write-work-item",
     WorkItemCommentModule.Definition,
-    [ApprovalModule.Definition]);
+    [ApprovalModule.For("work-item")]);
 
 return await application.InvokeAsync(args, CancellationToken.None);

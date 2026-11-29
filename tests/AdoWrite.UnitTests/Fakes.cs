@@ -50,6 +50,11 @@ internal sealed class FakePeopleDirectory : IPeopleDirectory
 
     public Person SignedIn { get; set; } = Fabricated.Author;
 
+    /// <summary>People found by their identity ID; any other ID is unknown.</summary>
+    public Dictionary<Guid, Person> ById { get; } = [];
+
+    public Task<Person?> GetAsync(Guid id, CancellationToken cancellationToken) => Task.FromResult(ById.GetValueOrDefault(id));
+
     public Task<Person> GetSignedInUserAsync(CancellationToken cancellationToken) => Task.FromResult(SignedIn);
 
     public Task<IReadOnlyList<Person>> FindAsync(string value, CancellationToken cancellationToken)
@@ -518,8 +523,14 @@ internal sealed class FakeWriteSessionFactory(FakeWriteSession session) : IAdoWr
     /// <summary>Thrown by <see cref="Create"/>, as the SDK does when it connects with a token Azure DevOps refuses.</summary>
     public Exception? CreateFailure { get; set; }
 
+    /// <summary>Called with the number of each session, from 1, before it is handed out: a run reaches it after reading its input.</summary>
+    public Action<int>? BeforeSession { get; set; }
+
+    private int _sessions;
+
     public IAdoWriteSession Create(Uri organizationUrl, string pat)
     {
+        BeforeSession?.Invoke(++_sessions);
         Pat = pat;
         OrganizationUrl = organizationUrl;
         return CreateFailure is null ? session : throw CreateFailure;

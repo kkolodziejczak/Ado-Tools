@@ -42,13 +42,19 @@ internal sealed class WriteCommandContext(
             {
                 CommentTarget target = resolveTarget();
                 CommentDraft draft = await options.ReadDraftAsync(parseResult, token);
+                if (!draft.DryRun && approval.Plan is { } plan)
+                {
+                    draft = draft with { ApprovedIterationId = plan.IterationId };
+                }
+
                 return new WriteTarget<PostedCommentDocument>(
                     target.Reference,
                     target.Query,
                     async (session, organizationUrl, requestToken) =>
                         new WriteOutcome<PostedCommentDocument>([await target.PostAsync(session, organizationUrl, draft, requestToken)]),
                     draft.DryRun,
-                    draft.Body);
+                    draft.Body,
+                    draft.Attachments);
             },
             cancellationToken);
 
@@ -64,6 +70,11 @@ internal sealed class WriteCommandContext(
         try
         {
             WriteTarget<TDocument> target = await prepare(cancellationToken);
+            if (!target.IsPreview)
+            {
+                approval.Plan?.CheckAttachments(target.Attachments ?? []);
+            }
+
             AdoReadConfiguration configuration = await services.ConfigurationStore.LoadAsync(
                 parseResult.GetValue(config),
                 cancellationToken);
@@ -154,8 +165,10 @@ internal sealed class WriteCommandContext(
                 cancellationToken);
         }
 
-        if (!window.Open(request.Id))
+        if (!window.Open(request.Id, cancellationToken))
         {
+            // Withdrawn because the command was stopped: it says cancelled, and nothing was posted.
+            cancellationToken.ThrowIfCancellationRequested();
             return await WriteErrorAsync(
                 kind,
                 new SearchError(
@@ -182,7 +195,8 @@ internal sealed class WriteCommandContext(
                 "Not posted yet. A window is open where the person the token belongs to reads it and presses Enter to post it, or cancels it. "
                     + "Don't assume it was posted: check later with ado-read.")],
             []);
-        await services.JsonOutput.WriteAsync(envelope, compact, cancellationToken);
+        // A window holds the write now, so the agent is told so even when it stopped the command meanwhile.
+        await services.JsonOutput.WriteAsync(envelope, compact, CancellationToken.None);
         return ExitCodes.Success;
     }
 
@@ -221,14 +235,16 @@ internal sealed class WriteCommandContext(
 /// <summary>
 /// What a write command acts on: the parsed reference, the query echoed in the envelope, and the write
 /// itself. <see cref="IsPreview"/> marks a dry run, which never waits for approval; <see cref="Body"/> is
-/// the text read from <c>--body</c> or <c>--body-file</c>, which a write waiting for approval keeps.
+/// the text read from <c>--body</c> or <c>--body-file</c>, which a write waiting for approval keeps, and
+/// <see cref="Attachments"/> the files it uploads.
 /// </summary>
 internal sealed record WriteTarget<TDocument>(
     AdoReference Reference,
     object Query,
     Func<IAdoWriteSession, Uri, CancellationToken, Task<WriteOutcome<TDocument>>> WriteAsync,
     bool IsPreview,
-    string? Body = null);
+    string? Body = null,
+    IReadOnlyList<CommentAttachment>? Attachments = null);
 
 /// <summary>A write waiting in its approval window: nothing was posted yet.</summary>
 internal sealed record PendingWriteDocument(string Outcome, string ApprovalId, string Message)

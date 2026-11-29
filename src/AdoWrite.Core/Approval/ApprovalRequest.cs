@@ -30,40 +30,105 @@ public sealed record ApprovalRequest(string Id, string Kind, IReadOnlyList<strin
     [JsonIgnore]
     public IReadOnlyList<string> Command => Commands[Kind];
 
+    /// <summary>What the person approved, set by <see cref="Pinned"/>: the post checks it before it sends.</summary>
+    [JsonIgnore]
+    public ApprovedPlan? Approved { get; init; }
+
     /// <summary>The value of <c>--name=value</c>, the form every option is stored in.</summary>
     public string? Option(string name) =>
         Arguments.FirstOrDefault(argument => argument.StartsWith(name + "=", StringComparison.Ordinal))?[(name.Length + 1)..];
 
     /// <summary>
-    /// The write as the person approved it: what its dry run resolved by itself is fixed in the arguments,
-    /// so the post can't choose otherwise. A new pull request keeps the target branch it showed, and a
-    /// requeue only the builds it showed. Null when the approved dry run sends nothing at all.
+    /// The write as the person approved it, or null when its dry run plans no change, so nothing is sent:
+    /// a pull request or comment that already exists, a status or vote that is already set, builds that
+    /// are not requeued. What the dry run resolved by itself is fixed in the arguments, so the post can't
+    /// choose otherwise: the target branch of a new pull request, the builds a requeue showed, mentioned
+    /// people and reviewers by their identity, and a comment's duplicate key. <see cref="Approved"/> carries
+    /// what the post reads again: the attached files and a line comment's iteration.
     /// </summary>
     public ApprovalRequest? Pinned(JsonElement preview)
     {
-        IReadOnlyList<JsonElement> results = preview.TryGetProperty("results", out JsonElement values) && values.ValueKind == JsonValueKind.Array
+        JsonElement[] results = preview.TryGetProperty("results", out JsonElement values) && values.ValueKind == JsonValueKind.Array
             ? [.. values.EnumerateArray()]
             : [];
-        switch (Kind)
+        if (!results.Any(PlansAChange))
         {
-            case CreateKinds.PullRequestCreate when Option("--target") is null:
-                return results.Select(result => Text(result, "targetRefName")).FirstOrDefault(target => target is not null) is { } target
-                    ? this with { Arguments = [.. Arguments, "--target=" + target] }
-                    : this;
-            case ReviewKinds.PullRequestRequeue when Option("--evaluation") is null:
-                string[] planned =
-                [
-                    .. results
-                        .Where(result => Text(result, "outcome") == RequeueOutcomes.Preview)
-                        .Select(result => Text(result, "evaluationId"))
-                        .OfType<string>()
-                        .Select(id => "--evaluation=" + id)
-                ];
-                return planned.Length == 0 ? null : this with { Arguments = [.. Arguments, .. planned] };
-            default:
-                return this;
+            return null;
         }
+
+        JsonElement[] comments = [.. results.Select(result => Object(result, "comment") ?? result)];
+        string[] pinned = Kind switch
+        {
+            CreateKinds.PullRequestCreate =>
+            [
+                .. Without("--target", "--reviewer"),
+                .. results.Select(result => Text(result, "targetRefName")).OfType<string>().Take(1).Select(target => "--target=" + target),
+                .. Identities(results, "reviewers").Select(id => "--reviewer=" + id)
+            ],
+            ReviewKinds.PullRequestRequeue =>
+            [
+                .. Without("--evaluation"),
+                .. results
+                    .Where(result => Text(result, "outcome") == RequeueOutcomes.Preview)
+                    .Select(result => Text(result, "evaluationId"))
+                    .OfType<string>()
+                    .Select(id => "--evaluation=" + id)
+            ],
+            // The reply the dry run found already posted is left out, so the post only sets the status.
+            ThreadKinds.PullRequestResolve or ThreadKinds.PullRequestUnresolve
+                when results.Select(result => Object(result, "comment")).OfType<JsonElement>().Any(reply => Text(reply, "outcome") != PlannedOutcome) =>
+            [
+                .. Without("--body", "--attach", "--mention", "--key", "--agent")
+            ],
+            _ =>
+            [
+                .. Without("--mention", "--key"),
+                .. Identities(comments, "mentions").Select(id => "--mention=" + id),
+                .. (Option("--key") ?? comments.Select(comment => Text(comment, "key")).OfType<string>().FirstOrDefault()) is { } key ? ["--key=" + key] : Array.Empty<string>()
+            ]
+        };
+        return this with { Arguments = pinned, Approved = ApprovedPlan.From(preview) };
     }
+
+    /// <summary>
+    /// A dry-run result, or the reply it posts first, that would send something: every write's dry run
+    /// says <c>preview</c> for what it would send, and names what it would leave alone otherwise.
+    /// </summary>
+    private static bool PlansAChange(JsonElement result) =>
+        Text(result, "outcome") == PlannedOutcome || (Object(result, "comment") is { } reply && Text(reply, "outcome") == PlannedOutcome);
+
+    private const string PlannedOutcome = CommentOutcomes.Preview;
+
+    /// <summary>The arguments without the named options, in either form <see cref="PendingWrites"/> saves them.</summary>
+    private List<string> Without(params string[] names)
+    {
+        var kept = new List<string>(Arguments.Count);
+        for (int index = 0; index < Arguments.Count; index++)
+        {
+            string argument = Arguments[index];
+            if (names.Contains(argument, StringComparer.Ordinal))
+            {
+                // --name followed by its empty value.
+                index++;
+            }
+            else if (!names.Any(name => argument.StartsWith(name + "=", StringComparison.Ordinal)))
+            {
+                kept.Add(argument);
+            }
+        }
+
+        return kept;
+    }
+
+    /// <summary>The identity IDs the dry run resolved the people in <paramref name="name"/> to.</summary>
+    private static IEnumerable<string> Identities(IEnumerable<JsonElement> elements, string name) =>
+        elements
+            .SelectMany(element => element.TryGetProperty(name, out JsonElement people) && people.ValueKind == JsonValueKind.Array ? people.EnumerateArray() : [])
+            .Select(person => Text(person, "id"))
+            .OfType<string>();
+
+    private static JsonElement? Object(JsonElement element, string name) =>
+        element.TryGetProperty(name, out JsonElement value) && value.ValueKind == JsonValueKind.Object ? value : null;
 
     private static string? Text(JsonElement element, string name) =>
         element.TryGetProperty(name, out JsonElement value) && value.ValueKind == JsonValueKind.String ? value.GetString() : null;
