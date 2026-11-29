@@ -41,9 +41,12 @@ internal sealed class WriteCommandContext(
             async token =>
             {
                 CommentTarget target = resolveTarget();
-                CommentDraft draft = await options.ReadDraftAsync(parseResult, token) is var read && !read.DryRun && approval.Plan is { } plan
-                    ? read with { ApprovedIterationId = plan.IterationId }
-                    : read;
+                CommentDraft draft = await options.ReadDraftAsync(parseResult, token);
+                if (!draft.DryRun && approval.Plan is { } plan)
+                {
+                    draft = draft with { ApprovedIterationId = plan.IterationId };
+                }
+
                 return new WriteTarget<PostedCommentDocument>(
                     target.Reference,
                     target.Query,

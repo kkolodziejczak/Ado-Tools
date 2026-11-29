@@ -84,9 +84,14 @@ public sealed record ApprovalRequest(string Id, string Kind, IReadOnlyList<strin
         return this with { Arguments = pinned, Approved = ApprovedPlan.From(preview) };
     }
 
-    /// <summary>A dry-run result, or the reply it posts first, that would send something.</summary>
+    /// <summary>
+    /// A dry-run result, or the reply it posts first, that would send something: every write's dry run
+    /// says <c>preview</c> for what it would send, and names what it would leave alone otherwise.
+    /// </summary>
     private static bool PlansAChange(JsonElement result) =>
-        Text(result, "outcome") == CommentOutcomes.Preview || (Object(result, "comment") is { } reply && Text(reply, "outcome") == CommentOutcomes.Preview);
+        Text(result, "outcome") == PlannedOutcome || (Object(result, "comment") is { } reply && Text(reply, "outcome") == PlannedOutcome);
+
+    private const string PlannedOutcome = CommentOutcomes.Preview;
 
     /// <summary>The arguments without the named options, in either form <see cref="PendingWrites"/> saves them.</summary>
     private List<string> Without(params string[] names)
