@@ -36,7 +36,8 @@ internal sealed class CommentComposer(IPeopleDirectory people)
 
     /// <summary>
     /// People named by a <paramref name="role"/> option, <c>mention</c> or <c>reviewer</c>: an identity ID
-    /// is used as given; anything else must match exactly one active person.
+    /// is used as given, with the person's name when Azure DevOps can say it; anything else must match
+    /// exactly one active person. The names let the approval window show who is notified.
     /// </summary>
     public static async Task<IReadOnlyList<MentionDocument>> ResolvePeopleAsync(
         IPeopleDirectory people,
@@ -49,7 +50,7 @@ internal sealed class CommentComposer(IPeopleDirectory people)
         {
             if (Guid.TryParse(input, out Guid id))
             {
-                resolved.Add(new MentionDocument(input, id));
+                resolved.Add(new MentionDocument(input, id, await DisplayNameAsync(people, id, cancellationToken)));
                 continue;
             }
 
@@ -59,7 +60,7 @@ internal sealed class CommentComposer(IPeopleDirectory people)
             string how = role == "mention" ? "Mention" : $"Name each {role}";
             resolved.Add(matches.Count switch
             {
-                1 => new MentionDocument(input, matches[0].Id),
+                1 => new MentionDocument(input, matches[0].Id, matches[0].DisplayName),
                 0 => throw WriteException.Rejected(
                     $"{role}NotFound",
                     $"No active person matches the {role} '{input}'. {how} by mail address or identity ID."),
@@ -70,6 +71,19 @@ internal sealed class CommentComposer(IPeopleDirectory people)
         }
 
         return resolved;
+    }
+
+    /// <summary>The name of the person with this ID; null when it can't be read, which never stops the write.</summary>
+    private static async Task<string?> DisplayNameAsync(IPeopleDirectory people, Guid id, CancellationToken cancellationToken)
+    {
+        try
+        {
+            return (await AzureDevOpsCall.RunAsync(() => people.GetAsync(id, cancellationToken), cancellationToken))?.DisplayName;
+        }
+        catch (WriteException)
+        {
+            return null;
+        }
     }
 
     private static string Render(

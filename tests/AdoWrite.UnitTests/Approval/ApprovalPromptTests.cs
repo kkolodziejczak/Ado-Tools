@@ -340,6 +340,85 @@ public sealed class ApprovalPromptTests : IDisposable
         Assert.DoesNotContain(screen.Replace("\n", string.Empty, StringComparison.Ordinal), character => char.IsControl(character));
     }
 
+    [Theory]
+    [InlineData("\uFE0F")]
+    [InlineData("\U000E0100")]
+    [InlineData("\u034F")]
+    [InlineData("\u180B")]
+    [InlineData("\u3164")]
+    [InlineData("\uE000")]
+    [InlineData("\u0378")]
+    public void Screen_ShowsInvisibleCharactersAsCodes(string invisible)
+    {
+        string shown = ApprovalScreen.Printable("a" + invisible + "b");
+
+        Assert.Equal($"a<U+{char.ConvertToUtf32(invisible, 0):X4}>b", shown);
+    }
+
+    [Fact]
+    public void Screen_KeepsAccentsThatCombineWithALetter() =>
+        Assert.Equal("e\u0301", ApprovalScreen.Printable("e\u0301"));
+
+    [Fact]
+    public async Task Screen_NamesThePeopleAMentionResolvedTo()
+    {
+        Guid byId = Guid.Parse("00000000-0000-0000-0000-00000000c003");
+        _session.FakePeople.ById[byId] = new Person(byId, "Third Person");
+        string id = await Save("work-item", "comment", "7", "--body", "Hi", "--mention", "reviewer@example.com", "--mention", byId.ToString());
+        var console = new ScriptedConsole(ConsoleKey.Escape);
+
+        await Prompt(console, id);
+
+        Assert.Contains($"Mentions: {Fabricated.Reviewer.DisplayName} (reviewer@example.com), Third Person ({byId})", console.Screens[1]);
+    }
+
+    [Fact]
+    public void Screen_TellsBuildsWithTheSameNameApart()
+    {
+        JsonElement preview = JsonSerializer.SerializeToElement(new
+        {
+            status = "success",
+            results = new object[]
+            {
+                new { evaluationId = "00000000-0000-0000-0000-00000000e001", name = "CI", status = "rejected", buildId = 501, outcome = "preview" },
+                new { evaluationId = "00000000-0000-0000-0000-00000000e002", name = "CI", status = "running", buildId = 502, outcome = "inProgress" }
+            }
+        });
+
+        string screen = string.Join('\n', ApprovalScreen.Render(Request("pullRequestRequeue", "42"), PromptStage.Ready, preview).Select(line => line.Text));
+
+        Assert.Contains("Build CI (evaluation 00000000-0000-0000-0000-00000000e001, build 501, rejected): preview", screen);
+        Assert.Contains("Build CI (evaluation 00000000-0000-0000-0000-00000000e002, build 502, running): inProgress", screen);
+    }
+
+    [Fact]
+    public void Screen_RepeatsWhereANewPullRequestGoesNextToTheKeys()
+    {
+        JsonElement preview = Envelope(new
+        {
+            outcome = "preview",
+            title = "Add export",
+            sourceRefName = "refs/heads/feature/export",
+            targetRefName = "refs/heads/main",
+            project = "Fabricated App",
+            repository = "Fabricated.Repo",
+            description = string.Join('\n', Enumerable.Repeat("long", 200))
+        });
+
+        IReadOnlyList<ScreenLine> lines = ApprovalScreen.Render(Request("pullRequestCreate", "--title=Add export"), PromptStage.Ready, preview);
+
+        Assert.Contains("Fabricated App/Fabricated.Repo  feature/export → main", lines[^2].Text);
+        Assert.Equal(ApprovalScreen.ReadyKeys, lines[^1].Text);
+    }
+
+    [Fact]
+    public void Done_SaysWhatHappenedToTheReplyAsWellAsTheStatus()
+    {
+        JsonElement posted = Envelope(new { outcome = "unchanged", url = "https://example.invalid/42", comment = new { outcome = "created" } });
+
+        Assert.Equal("unchanged, reply created · https://example.invalid/42", ApprovalPreview.Done(posted));
+    }
+
     [Fact]
     public void Screen_NamesThePullRequestTheDryRunResolved_NotTheLastSegmentOfTheUrl()
     {

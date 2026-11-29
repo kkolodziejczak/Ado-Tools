@@ -36,7 +36,7 @@ public sealed class PullRequestCommenterTests
         Assert.Equal(key, posted.Key);
         Assert.True(posted.MarkerKept);
         Assert.Null(posted.Text);
-        Assert.Equal(new MentionDocument("reviewer@example.com", Fabricated.Reviewer.Id), Assert.Single(posted.Mentions));
+        Assert.Equal(new MentionDocument("reviewer@example.com", Fabricated.Reviewer.Id, Fabricated.Reviewer.DisplayName), Assert.Single(posted.Mentions));
         Assert.Equal(
             "https://dev.azure.com/fabricated/Fabricated%20App/_git/Fabricated.Repo/pullrequest/42?discussionId=900",
             posted.Url!.AbsoluteUri);

@@ -50,6 +50,11 @@ internal sealed class FakePeopleDirectory : IPeopleDirectory
 
     public Person SignedIn { get; set; } = Fabricated.Author;
 
+    /// <summary>People found by their identity ID; any other ID is unknown.</summary>
+    public Dictionary<Guid, Person> ById { get; } = [];
+
+    public Task<Person?> GetAsync(Guid id, CancellationToken cancellationToken) => Task.FromResult(ById.GetValueOrDefault(id));
+
     public Task<Person> GetSignedInUserAsync(CancellationToken cancellationToken) => Task.FromResult(SignedIn);
 
     public Task<IReadOnlyList<Person>> FindAsync(string value, CancellationToken cancellationToken)

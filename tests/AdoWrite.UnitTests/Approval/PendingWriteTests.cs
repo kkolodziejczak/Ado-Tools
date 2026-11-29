@@ -447,13 +447,14 @@ public sealed class PendingWriteTests : IDisposable
     [Fact]
     public async Task Save_WithoutAHomeFolder_IsRefusedAndNothingIsPosted()
     {
-        var relative = new PendingWrites(Path.Combine(".ado-read-test", "approvals"), TimeProvider.System);
+        string home = ".ado-read-" + Guid.NewGuid().ToString("N");
+        var relative = new PendingWrites(Path.Combine(home, "approvals"), TimeProvider.System);
 
         int exitCode = await Run(WriteApproval.Required(relative, new FakeApprovalWindow(relative)), CancellationToken.None, "pr", "comment", "42", "--body", "x");
 
         Assert.Equal(ExitCodes.Error, exitCode);
         Assert.Contains("approvalSaveFailed", _output.ToString());
-        Assert.False(Directory.Exists(".ado-read-test"));
+        Assert.False(Directory.Exists(home));
     }
 
     [Theory]

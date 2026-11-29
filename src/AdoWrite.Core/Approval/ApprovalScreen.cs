@@ -90,7 +90,8 @@ public static class ApprovalScreen
         lines.Add(new(string.Empty));
 
         // Repeated next to the keys, so a text longer than the window can't scroll it out of sight.
-        lines.Add(new($"{Describe(request, preview)} · {request.Organization}", ScreenTone.Dim));
+        string destination = preview is { } where && ApprovalPreview.Destination(where) is { } branches ? $" · {branches}" : string.Empty;
+        lines.Add(new($"{Describe(request, preview)}{destination} · {request.Organization}", ScreenTone.Dim));
         lines.AddRange(stage switch
         {
             PromptStage.Ready or PromptStage.Changed when enterIn > 0 => [new ScreenLine($"Read it first: Enter works in {enterIn}…", ScreenTone.Dim)],
@@ -137,9 +138,10 @@ public static class ApprovalScreen
     }
 
     /// <summary>
-    /// The text with every control, format and line-separator character shown as its code, such as
-    /// <c>^[</c> for escape and <c>&lt;U+202E&gt;</c> for a direction override, so the terminal draws
-    /// exactly these characters.
+    /// The text with every character a terminal draws as nothing or as something else shown as its code,
+    /// such as <c>^[</c> for escape and <c>&lt;U+202E&gt;</c> for a direction override: control, format and
+    /// line-separator characters, variation selectors and other invisible marks, unassigned and private
+    /// code points. Accents that combine with a letter stay.
     /// </summary>
     public static string Printable(string text)
     {
@@ -153,7 +155,9 @@ public static class ApprovalScreen
                 case UnicodeCategory.Control when character.Value < ' ':
                     printable.Append('^').Append((char)(character.Value + '@'));
                     break;
-                case UnicodeCategory.Control or UnicodeCategory.Format or UnicodeCategory.LineSeparator or UnicodeCategory.ParagraphSeparator:
+                case UnicodeCategory.Control or UnicodeCategory.Format or UnicodeCategory.LineSeparator or UnicodeCategory.ParagraphSeparator
+                    or UnicodeCategory.OtherNotAssigned or UnicodeCategory.PrivateUse or UnicodeCategory.Surrogate:
+                case UnicodeCategory.NonSpacingMark or UnicodeCategory.OtherLetter when IsInvisible(character.Value):
                     printable.Append(CultureInfo.InvariantCulture, $"<U+{character.Value:X4}>");
                     break;
                 default:
@@ -164,6 +168,13 @@ public static class ApprovalScreen
 
         return printable.ToString();
     }
+
+    /// <summary>
+    /// Default-ignorable marks and letters, which draw nothing: the combining grapheme joiner, Hangul and
+    /// Khmer fillers, Mongolian and other variation selectors.
+    /// </summary>
+    private static bool IsInvisible(int codePoint) => codePoint is 0x034F or 0x115F or 0x1160 or 0x17B4 or 0x17B5 or 0x3164 or 0xFFA0
+        or (>= 0x180B and <= 0x180F) or (>= 0xFE00 and <= 0xFE0F) or (>= 0xE0100 and <= 0xE01EF);
 
     /// <summary>The pull request or work item the dry run acts on.</summary>
     private static string? ResolvedId(JsonElement envelope) =>

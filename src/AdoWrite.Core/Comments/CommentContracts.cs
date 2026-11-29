@@ -31,7 +31,11 @@ public sealed record PostedCommentDocument(
 /// <summary>The lines a pull-request comment is attached to. <see cref="Side"/> is <c>right</c> (new) or <c>left</c> (old).</summary>
 public sealed record CommentAnchorDocument(string FilePath, string Side, int StartLine, int EndLine, int IterationId);
 
-public sealed record MentionDocument(string Input, Guid Id);
+/// <summary>A person as the caller named them, the identity it resolved to, and that person's name when Azure DevOps gave it.</summary>
+public sealed record MentionDocument(
+    string Input,
+    Guid Id,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? DisplayName = null);
 
 public static class CommentOutcomes
 {
