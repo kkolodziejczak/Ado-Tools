@@ -53,7 +53,7 @@ public static partial class MachineApprovalSetting
     /// </summary>
     private static string? OwnerId(string path)
     {
-        if (ApprovalWindowPlan.SystemProgram("stat", ["/usr/bin", "/bin"]) is not { } program)
+        if (ApprovalWindowPlan.SystemProgram("stat", ApprovalWindowPlan.SystemFolders) is not { } program)
         {
             return null;
         }

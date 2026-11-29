@@ -374,6 +374,9 @@ public sealed class ApprovalPromptTests : IDisposable
     [InlineData("--attach=BODY")]
     [InlineData("--attach:BODY")]
     [InlineData("--attach")]
+    [InlineData("--mention:someone@example.com")]
+    [InlineData("--mention someone@example.com")]
+    [InlineData("-m someone@example.com")]
     [InlineData(null)]
     public async Task HandWrittenRequest_ThatReadsAFileOutsideItsFolder_IsNeverShown(string? argument)
     {

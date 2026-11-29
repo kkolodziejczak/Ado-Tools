@@ -102,7 +102,14 @@ public sealed partial class PendingWrites(string directory, TimeProvider timePro
         ApprovalRequest? request = Read(id) is { } read && timeProvider.GetUtcNow() - read.RequestedAtUtc <= ClaimableFor ? read : null;
         if (request is null)
         {
-            Delete(id);
+            try
+            {
+                Delete(id);
+            }
+            catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+            {
+                // The claim stays, so nothing can show it, and cleanup deletes it after a day.
+            }
         }
 
         return request;
@@ -245,7 +252,7 @@ public sealed partial class PendingWrites(string directory, TimeProvider timePro
             { Kind: not null, Arguments: not null, Organization: not null } request
                 && request.Id == id
                 && ApprovalRequest.IsKnownKind(request.Kind)
-                && request.Arguments.All(argument => IsFrozen(argument, Path.Combine(Folder(id), AttachmentsFolder)))
+                && IsFrozen(request.Arguments, Path.Combine(Folder(id), AttachmentsFolder))
                     ? request
                     : null;
         }
@@ -256,19 +263,56 @@ public sealed partial class PendingWrites(string directory, TimeProvider timePro
     }
 
     /// <summary>
-    /// Whether <paramref name="argument"/> is a token <see cref="Freeze"/> makes. Anything else, such as a
-    /// dry-run flag, a response file (<c>@file</c>), <c>--body-file</c> or a file attached from outside
-    /// the write's folder, can only come from a hand-written request, and every run would read it again.
+    /// Whether <paramref name="arguments"/> are tokens <see cref="Freeze"/> makes: the positional ID or URL
+    /// first, then options as <c>--name=value</c>, a bare <c>--flag</c>, or <c>--name</c> followed by an
+    /// empty value. Anything else can only come from a hand-written request: a dry-run flag, a response
+    /// file (<c>@file</c>), <c>--body-file</c> or a file attached from outside the write's folder, which
+    /// every run would read again, or another spelling of an option (<c>--name:value</c>, a value as its
+    /// own token), which the pinning of the approved write would miss.
     /// </summary>
-    private static bool IsFrozen(string? argument, string attachments) => argument switch
+    private static bool IsFrozen(IReadOnlyList<string?> arguments, string attachments)
     {
-        null => false,
-        _ when argument.StartsWith('@') => false,
+        bool inOptions = false;
+        for (int index = 0; index < arguments.Count; index++)
+        {
+            string? argument = arguments[index];
+            if (argument is null || argument.StartsWith('@'))
+            {
+                return false;
+            }
+
+            if (!argument.StartsWith('-'))
+            {
+                if (inOptions && !(argument.Length == 0 && arguments[index - 1] is { } name && !name.Contains('=', StringComparison.Ordinal)))
+                {
+                    return false;
+                }
+
+                continue;
+            }
+
+            inOptions = true;
+            if (!IsFrozenOption(argument, attachments))
+            {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    private static bool IsFrozenOption(string argument, string attachments) => argument switch
+    {
+        _ when !OptionPattern().IsMatch(argument) => false,
         _ when argument.StartsWith("--dry-run", StringComparison.Ordinal) || argument.StartsWith("--body-file", StringComparison.Ordinal) => false,
         _ when argument.StartsWith("--attach", StringComparison.Ordinal) =>
             argument.StartsWith("--attach=", StringComparison.Ordinal) && IsInside(argument["--attach=".Length..], attachments),
         _ => true
     };
+
+    /// <summary>An option's name as the commands spell it, alone or followed by <c>=</c>.</summary>
+    [GeneratedRegex("^--[a-z][a-z-]*(=|$)")]
+    private static partial Regex OptionPattern();
 
     private static bool IsInside(string path, string folder)
     {
