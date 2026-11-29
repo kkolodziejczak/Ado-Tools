@@ -21,9 +21,12 @@ public interface IApprovalWindow
 /// </summary>
 /// <param name="launchers">
 /// The ways to start a window for the write with this ID, tried in order; each says whether its
-/// program started. By default this system's terminals.
+/// program started, and gives up when the command is cancelled. By default this system's terminals.
 /// </param>
-public sealed class ConsoleApprovalWindow(PendingWrites pending, TimeSpan? claimTimeout = null, Func<string, IReadOnlyList<Func<bool>>>? launchers = null) : IApprovalWindow
+public sealed class ConsoleApprovalWindow(
+    PendingWrites pending,
+    TimeSpan? claimTimeout = null,
+    Func<string, CancellationToken, IReadOnlyList<Func<bool>>>? launchers = null) : IApprovalWindow
 {
     /// <summary>A cold start of Terminal on macOS can take several seconds.</summary>
     private static readonly TimeSpan DefaultClaimTimeout = TimeSpan.FromSeconds(20);
@@ -33,12 +36,15 @@ public sealed class ConsoleApprovalWindow(PendingWrites pending, TimeSpan? claim
 
     private static readonly TimeSpan ClaimPollInterval = TimeSpan.FromMilliseconds(100);
 
-    private readonly Func<string, IReadOnlyList<Func<bool>>> _launchers = launchers ?? Terminals;
+    /// <summary>How long a launcher such as osascript gets to hand the window over.</summary>
+    private static readonly TimeSpan LauncherTimeout = TimeSpan.FromSeconds(10);
+
+    private readonly Func<string, CancellationToken, IReadOnlyList<Func<bool>>> _launchers = launchers ?? Terminals;
 
     public bool Open(string id, CancellationToken cancellationToken)
     {
         TimeSpan timeout = claimTimeout ?? DefaultClaimTimeout;
-        IReadOnlyList<Func<bool>> ways = _launchers(id);
+        IReadOnlyList<Func<bool>> ways = _launchers(id, cancellationToken);
         for (int index = 0; index < ways.Count && !cancellationToken.IsCancellationRequested; index++)
         {
             // A terminal that starts but never shows the window, for example one that exits at once, gives way to the next.
@@ -75,7 +81,7 @@ public sealed class ConsoleApprovalWindow(PendingWrites pending, TimeSpan? claim
     }
 
     /// <summary>This system's ways of opening a terminal that runs the window.</summary>
-    private static IReadOnlyList<Func<bool>> Terminals(string id) =>
+    private static IReadOnlyList<Func<bool>> Terminals(string id, CancellationToken cancellationToken) =>
         Tool(id) is { } tool
             ? [
                 .. ApprovalWindowPlan.For(
@@ -84,7 +90,7 @@ public sealed class ConsoleApprovalWindow(PendingWrites pending, TimeSpan? claim
                         program => ApprovalWindowPlan.SystemProgram(program, ApprovalWindowPlan.SystemFolders),
                         Environment.GetEnvironmentVariable,
                         HasDesktopSession())
-                    .Select(launch => (Func<bool>)(() => TryStart(launch)))
+                    .Select(launch => (Func<bool>)(() => TryStart(launch, cancellationToken)))
             ]
             : [];
 
@@ -117,7 +123,7 @@ public sealed class ConsoleApprovalWindow(PendingWrites pending, TimeSpan? claim
             : [executable, "approval", "open", id];
     }
 
-    private static bool TryStart(WindowLaunch launch)
+    private static bool TryStart(WindowLaunch launch, CancellationToken cancellationToken)
     {
         var start = new ProcessStartInfo(launch.File) { UseShellExecute = launch.ShellExecute };
         if (launch.ShellExecute)
@@ -147,9 +153,14 @@ public sealed class ConsoleApprovalWindow(PendingWrites pending, TimeSpan? claim
             }
 
             // A launcher that hands the window to another program says by its exit code whether it could.
-            if (process.WaitForExit(TimeSpan.FromSeconds(10)))
+            // The wait ends early when the command is cancelled, so the write is withdrawn in time.
+            var waited = Stopwatch.StartNew();
+            while (waited.Elapsed < LauncherTimeout && !cancellationToken.IsCancellationRequested)
             {
-                return process.ExitCode == 0;
+                if (process.WaitForExit(ClaimPollInterval))
+                {
+                    return process.ExitCode == 0;
+                }
             }
 
             // Stopped, so it cannot open a window after the agent was told none opened.

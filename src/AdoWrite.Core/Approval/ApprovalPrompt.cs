@@ -11,8 +11,11 @@ public interface IApprovalConsole
     /// <summary>Waits for the next key.</summary>
     ConsoleKeyInfo ReadKey();
 
-    /// <summary>Drops keys typed before the screen now shown, so a key meant for the last screen cannot decide this one.</summary>
-    void DiscardTypedKeys();
+    /// <summary>
+    /// Drops keys typed before the screen now shown, so a key meant for the last screen cannot decide this
+    /// one, and returns them.
+    /// </summary>
+    IReadOnlyList<ConsoleKey> DiscardTypedKeys();
 
     /// <summary>Waits while the screen stays as drawn.</summary>
     void Wait(TimeSpan duration);
@@ -97,7 +100,11 @@ public sealed class ApprovalPrompt(PendingWrites pending, ApprovalRunner runner,
         ReadFreshKey();
     }
 
-    /// <summary>Shows the write, counts down before Enter counts, then reads the person's key.</summary>
+    /// <summary>
+    /// Shows the write, counts down before Enter counts, then reads the person's key. Any other key typed
+    /// while it loaded or counted down cancels, as it would have once Enter counted; an Enter typed then
+    /// is dropped.
+    /// </summary>
     private ConsoleKeyInfo ReadApproval(ApprovalRequest request, PromptStage stage, JsonElement read)
     {
         for (int left = enterDelaySeconds; left > 0; left--)
@@ -107,7 +114,9 @@ public sealed class ApprovalPrompt(PendingWrites pending, ApprovalRunner runner,
         }
 
         Show(ApprovalScreen.Render(request, stage, read));
-        return ReadFreshKey();
+        return console.DiscardTypedKeys().Any(key => key != ConsoleKey.Enter)
+            ? new ConsoleKeyInfo('\0', ConsoleKey.Escape, shift: false, alt: false, control: false)
+            : console.ReadKey();
     }
 
     private ConsoleKeyInfo ReadFreshKey()

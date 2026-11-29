@@ -74,6 +74,12 @@ public sealed record ApprovalRequest(string Id, string Kind, IReadOnlyList<strin
                     .OfType<string>()
                     .Select(id => "--evaluation=" + id)
             ],
+            // The reply the dry run found already posted is left out, so the post only sets the status.
+            ThreadKinds.PullRequestResolve or ThreadKinds.PullRequestUnresolve
+                when results.Select(result => Object(result, "comment")).OfType<JsonElement>().Any(reply => Text(reply, "outcome") != PlannedOutcome) =>
+            [
+                .. Without("--body", "--attach", "--mention", "--key", "--agent")
+            ],
             _ =>
             [
                 .. Without("--mention", "--key"),

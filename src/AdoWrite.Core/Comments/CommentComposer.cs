@@ -37,7 +37,8 @@ internal sealed class CommentComposer(IPeopleDirectory people)
     /// <summary>
     /// People named by a <paramref name="role"/> option, <c>mention</c> or <c>reviewer</c>: an identity ID
     /// is used as given, with the person's name when Azure DevOps can say it; anything else must match
-    /// exactly one active person. The names let the approval window show who is notified.
+    /// exactly one active person. The names let the approval window show who is notified. A person named
+    /// twice, for example by mail address and by ID, is kept once, the first time.
     /// </summary>
     public static async Task<IReadOnlyList<MentionDocument>> ResolvePeopleAsync(
         IPeopleDirectory people,
@@ -50,7 +51,11 @@ internal sealed class CommentComposer(IPeopleDirectory people)
         {
             if (Guid.TryParse(input, out Guid id))
             {
-                resolved.Add(new MentionDocument(input, id, await DisplayNameAsync(people, id, cancellationToken)));
+                if (resolved.All(person => person.Id != id))
+                {
+                    resolved.Add(new MentionDocument(input, id, await DisplayNameAsync(people, id, cancellationToken)));
+                }
+
                 continue;
             }
 
@@ -58,7 +63,7 @@ internal sealed class CommentComposer(IPeopleDirectory people)
                 () => people.FindAsync(input, cancellationToken),
                 cancellationToken);
             string how = role == "mention" ? "Mention" : $"Name each {role}";
-            resolved.Add(matches.Count switch
+            MentionDocument person = matches.Count switch
             {
                 1 => new MentionDocument(input, matches[0].Id, matches[0].DisplayName),
                 0 => throw WriteException.Rejected(
@@ -67,7 +72,11 @@ internal sealed class CommentComposer(IPeopleDirectory people)
                 _ => throw WriteException.Rejected(
                     $"{role}Ambiguous",
                     $"{matches.Count} people match the {role} '{input}'. {how} by mail address or identity ID.")
-            });
+            };
+            if (resolved.All(earlier => earlier.Id != person.Id))
+            {
+                resolved.Add(person);
+            }
         }
 
         return resolved;

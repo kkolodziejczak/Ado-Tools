@@ -101,6 +101,11 @@ public static class ApprovalPreview
 
     private static void AddComment(List<string> lines, JsonElement comment)
     {
+        if (String(comment, "outcome") == "duplicate")
+        {
+            lines.Add($"Comment: already posted as comment {Int(comment, "commentId")} in thread {Int(comment, "threadId")} (duplicate), so it is not posted again");
+        }
+
         if (comment.TryGetProperty("anchor", out JsonElement anchor) && anchor.ValueKind == JsonValueKind.Object)
         {
             lines.Add($"On: {String(anchor, "filePath")} lines {Int(anchor, "startLine")}–{Int(anchor, "endLine")} ({String(anchor, "side")} side)");

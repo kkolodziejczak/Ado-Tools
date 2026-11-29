@@ -142,11 +142,20 @@ public sealed partial class PendingWrites(string directory, TimeProvider timePro
     public void Delete(string id)
     {
         string folder = Folder(id);
-        if (IsValidId(id) && System.IO.Directory.Exists(folder))
+        if (!IsValidId(id) || !System.IO.Directory.Exists(folder))
         {
-            File.Delete(Path.Combine(folder, RequestFile));
-            System.IO.Directory.Delete(folder, recursive: true);
+            return;
         }
+
+        // A linked folder is not one this class made: only the link goes, never what it points to.
+        if (new DirectoryInfo(folder).LinkTarget is not null)
+        {
+            System.IO.Directory.Delete(folder);
+            return;
+        }
+
+        File.Delete(Path.Combine(folder, RequestFile));
+        System.IO.Directory.Delete(folder, recursive: true);
     }
 
     private string Folder(string id) => Path.Combine(Directory, id);
@@ -180,15 +189,18 @@ public sealed partial class PendingWrites(string directory, TimeProvider timePro
         string claim = Path.Combine(folder, ClaimFile);
         if (!File.Exists(claim))
         {
-            return now - SavedAt(id) > AbandonedAfter;
+            // A name that is no real date can't be a write this class saved; it is left alone.
+            return SavedAt(id) is { } saved && now - saved > AbandonedAfter;
         }
 
         return now - File.GetLastWriteTimeUtc(claim) > AbandonedAfter && !IsOpenWindow(File.ReadAllText(claim));
     }
 
-    /// <summary>When the write was saved, from its ID.</summary>
-    private static DateTimeOffset SavedAt(string id) =>
-        DateTimeOffset.ParseExact(id[..15], "yyyyMMdd-HHmmss", CultureInfo.InvariantCulture, DateTimeStyles.AssumeUniversal);
+    /// <summary>When the write was saved, from its ID; null when the ID names no real date.</summary>
+    private static DateTimeOffset? SavedAt(string id) =>
+        DateTimeOffset.TryParseExact(id[..15], "yyyyMMdd-HHmmss", CultureInfo.InvariantCulture, DateTimeStyles.AssumeUniversal, out DateTimeOffset saved)
+            ? saved
+            : null;
 
     /// <summary>Whether the claim names a window whose process still runs.</summary>
     private static bool IsOpenWindow(string claim)

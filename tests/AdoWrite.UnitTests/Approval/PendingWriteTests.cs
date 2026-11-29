@@ -251,7 +251,7 @@ public sealed class PendingWriteTests : IDisposable
         Directory.CreateDirectory(Path.Combine(_pending.Directory, id));
         File.WriteAllText(
             Path.Combine(_pending.Directory, id, "request.json"),
-            JsonSerializer.Serialize(new ApprovalRequest(id, "pullRequestComment", ["42", "--body=x", "--dry-run"], Fabricated.Organization, DateTimeOffset.UnixEpoch), new JsonSerializerOptions(JsonSerializerDefaults.Web)));
+            JsonSerializer.Serialize(new ApprovalRequest(id, "pullRequestComment", ["42", "--body=x", "--dry-run"], Fabricated.Organization, DateTimeOffset.UtcNow), new JsonSerializerOptions(JsonSerializerDefaults.Web)));
 
         Assert.Null(_pending.Claim(id));
     }
@@ -263,7 +263,7 @@ public sealed class PendingWriteTests : IDisposable
         await Run("pr", "comment", "42", "--body", "x");
         string id = _window.Opened.Single();
 
-        bool opened = new ConsoleApprovalWindow(_pending, TimeSpan.FromSeconds(5), _ => [() => false]).Open(id, CancellationToken.None);
+        bool opened = new ConsoleApprovalWindow(_pending, TimeSpan.FromSeconds(5), (_, _) => [() => false]).Open(id, CancellationToken.None);
 
         Assert.False(opened);
         Assert.Empty(Directory.GetDirectories(_pending.Directory));
@@ -276,7 +276,7 @@ public sealed class PendingWriteTests : IDisposable
         await Run("pr", "comment", "42", "--body", "x");
         string id = _window.Opened.Single();
 
-        bool opened = new ConsoleApprovalWindow(_pending, TimeSpan.FromMilliseconds(300), _ => [() => true]).Open(id, CancellationToken.None);
+        bool opened = new ConsoleApprovalWindow(_pending, TimeSpan.FromMilliseconds(300), (_, _) => [() => true]).Open(id, CancellationToken.None);
 
         Assert.False(opened);
         Assert.Null(_pending.Claim(id));
@@ -289,7 +289,7 @@ public sealed class PendingWriteTests : IDisposable
         await Run("pr", "comment", "42", "--body", "x");
         string id = _window.Opened.Single();
 
-        bool opened = new ConsoleApprovalWindow(_pending, TimeSpan.FromSeconds(5), _ => [() => _pending.Claim(id) is not null]).Open(id, CancellationToken.None);
+        bool opened = new ConsoleApprovalWindow(_pending, TimeSpan.FromSeconds(5), (_, _) => [() => _pending.Claim(id) is not null]).Open(id, CancellationToken.None);
 
         Assert.True(opened);
         Assert.Single(Directory.GetDirectories(_pending.Directory));
@@ -303,7 +303,7 @@ public sealed class PendingWriteTests : IDisposable
         string id = _window.Opened.Single();
 
         // Like an osascript that timed out after Terminal had started the window.
-        bool opened = new ConsoleApprovalWindow(_pending, TimeSpan.FromSeconds(5), _ => [() => _pending.Claim(id) is null]).Open(id, CancellationToken.None);
+        bool opened = new ConsoleApprovalWindow(_pending, TimeSpan.FromSeconds(5), (_, _) => [() => _pending.Claim(id) is null]).Open(id, CancellationToken.None);
 
         Assert.True(opened);
         Assert.Single(Directory.GetDirectories(_pending.Directory));
@@ -320,7 +320,7 @@ public sealed class PendingWriteTests : IDisposable
         bool opened = new ConsoleApprovalWindow(
                 _pending,
                 TimeSpan.FromMilliseconds(300),
-                _ => [() => ++tried > 0, () => ++tried > 0 && _pending.Claim(id) is not null])
+                (_, _) => [() => ++tried > 0, () => ++tried > 0 && _pending.Claim(id) is not null])
             .Open(id, CancellationToken.None);
 
         Assert.True(opened);
@@ -375,6 +375,52 @@ public sealed class PendingWriteTests : IDisposable
     }
 
     [Fact]
+    public void Claim_TakesAFreshHandWrittenRequestOfFrozenTokens()
+    {
+        const string id = "20260101-000000-0123abcf";
+        Directory.CreateDirectory(Path.Combine(_pending.Directory, id));
+        File.WriteAllText(
+            Path.Combine(_pending.Directory, id, "request.json"),
+            JsonSerializer.Serialize(new ApprovalRequest(id, "pullRequestComment", ["42", "--body=x"], Fabricated.Organization, DateTimeOffset.UtcNow), new JsonSerializerOptions(JsonSerializerDefaults.Web)));
+
+        Assert.NotNull(_pending.Claim(id));
+    }
+
+    [Fact]
+    public async Task Save_SkipsAFolderWhoseNameIsNoRealDate()
+    {
+        Directory.CreateDirectory(Path.Combine(_pending.Directory, "20261399-999999-0123abcd"));
+
+        int exitCode = await Run("pr", "comment", "42", "--body", "Still saved");
+
+        Assert.Equal(ExitCodes.Success, exitCode);
+    }
+
+    [Fact]
+    public async Task Cleanup_OfALinkedFolder_RemovesTheLinkAndNothingItPointsTo()
+    {
+        string outside = Path.Combine(_root, "outside");
+        Directory.CreateDirectory(outside);
+        File.WriteAllText(Path.Combine(outside, "request.json"), "keep me");
+        Directory.CreateDirectory(_pending.Directory);
+        string link = Path.Combine(_pending.Directory, "20260101-000000-0123abcd");
+        try
+        {
+            Directory.CreateSymbolicLink(link, outside);
+        }
+        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+        {
+            // Creating links needs Developer Mode or an administrator on Windows.
+            return;
+        }
+
+        await Run("pr", "comment", "42", "--body", "Next");
+
+        Assert.False(Directory.Exists(link));
+        Assert.Equal("keep me", File.ReadAllText(Path.Combine(outside, "request.json")));
+    }
+
+    [Fact]
     public async Task Claim_RefusesAWriteSavedLongerAgoThanAWindowTakesToOpen()
     {
         _window.ClaimsOnOpen = false;
@@ -396,7 +442,7 @@ public sealed class PendingWriteTests : IDisposable
         cancelled.Cancel();
         var waited = System.Diagnostics.Stopwatch.StartNew();
 
-        bool opened = new ConsoleApprovalWindow(_pending, TimeSpan.FromSeconds(10), _ => [() => true]).Open(id, cancelled.Token);
+        bool opened = new ConsoleApprovalWindow(_pending, TimeSpan.FromSeconds(10), (_, _) => [() => true]).Open(id, cancelled.Token);
 
         Assert.False(opened);
         Assert.True(waited.Elapsed < TimeSpan.FromSeconds(2));
@@ -480,7 +526,7 @@ public sealed class PendingWriteTests : IDisposable
         Directory.CreateDirectory(Path.Combine(_pending.Directory, id));
         File.WriteAllText(
             Path.Combine(_pending.Directory, id, "request.json"),
-            JsonSerializer.Serialize(new ApprovalRequest(id, "pullRequestComment", ["42", "--body=x", token], Fabricated.Organization, DateTimeOffset.UnixEpoch), new JsonSerializerOptions(JsonSerializerDefaults.Web)));
+            JsonSerializer.Serialize(new ApprovalRequest(id, "pullRequestComment", ["42", "--body=x", token], Fabricated.Organization, DateTimeOffset.UtcNow), new JsonSerializerOptions(JsonSerializerDefaults.Web)));
 
         Assert.Null(_pending.Claim(id));
     }

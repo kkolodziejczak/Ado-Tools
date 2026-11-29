@@ -130,6 +130,52 @@ public sealed class ApprovalPromptTests : IDisposable
     }
 
     [Fact]
+    public async Task AnyOtherKey_PressedDuringTheCountdown_Cancels()
+    {
+        string id = await Save("pr", "comment", "42", "--body", "Not this");
+        var console = new ScriptedConsole(ConsoleKey.Enter) { TypedDuringWaits = [ConsoleKey.Escape] };
+
+        await new ApprovalPrompt(_pending, Runner(), console).RunAsync(id, CancellationToken.None);
+
+        Assert.Empty(_session.FakePullRequests.CreatedThreads);
+        Assert.Empty(console.Reads);
+    }
+
+    [Fact]
+    public async Task Resolve_WhoseReplyIsAlreadyPosted_StillSetsTheApprovedStatus()
+    {
+        string chart = Path.Combine(Directory.CreateDirectory(Path.Combine(_root, "agent")).FullName, "chart.png");
+        await File.WriteAllBytesAsync(chart, [1, 2, 3]);
+        AddThread(7, CommentThreadStatus.Active);
+        _session.FakePullRequests.KeepsCreated = true;
+        string first = await Save("pr", "resolve", "42", "--thread", "7", "--body", "Done", "--attach", chart);
+        await Prompt(new ScriptedConsole(ConsoleKey.Enter), first);
+        _session.FakePullRequests.ChangeStatusElsewhere(7, CommentThreadStatus.Active);
+        string again = await Save("pr", "resolve", "42", "--thread", "7", "--body", "Done", "--attach", chart);
+        var console = new ScriptedConsole(ConsoleKey.Enter);
+
+        await Prompt(console, again);
+
+        Assert.Contains("duplicate", console.Screens[1]);
+        Assert.Contains("Done: changed", console.LastScreen);
+        Assert.Equal(CommentThreadStatus.Fixed, _session.FakePullRequests.StatusUpdates[^1].Status);
+        Assert.Single(_session.FakePullRequests.CreatedComments);
+    }
+
+    [Fact]
+    public async Task PersonMentionedByMailAndById_IsShownAndPostedOnce()
+    {
+        string id = await Save("work-item", "comment", "7", "--body", "Hi", "--mention", "reviewer@example.com", "--mention", Fabricated.Reviewer.Id.ToString());
+        var console = new ScriptedConsole(ConsoleKey.Enter);
+
+        await Prompt(console, id);
+
+        Assert.Contains("Mentions: Example Reviewer (reviewer@example.com)\n", console.Screens[1] + "\n");
+        string posted = Assert.Single(_session.FakeWorkItems.Added).Markdown;
+        Assert.Single(System.Text.RegularExpressions.Regex.Matches(posted, "@<"));
+    }
+
+    [Fact]
     public async Task KeysTypedBeforeAScreenWasShown_NeverDecideIt()
     {
         string id = await Save("pr", "comment", "42", "--body", "Read me first");
@@ -581,11 +627,27 @@ public sealed class ApprovalPromptTests : IDisposable
             return new ConsoleKeyInfo('\0', key, false, false, false);
         }
 
-        public void DiscardTypedKeys() => _discardedSinceDraw = true;
+        public IReadOnlyList<ConsoleKey> DiscardTypedKeys()
+        {
+            _discardedSinceDraw = true;
+            ConsoleKey[] typed = [.. _typed];
+            _typed.Clear();
+            return typed;
+        }
 
         public List<(TimeSpan Duration, string Screen, int ReadsBefore)> Waits { get; } = [];
 
-        public void Wait(TimeSpan duration) => Waits.Add((duration, LastScreen, Reads.Count));
+        /// <summary>Keys the person types while the window waits, which the next discard drops and returns.</summary>
+        public List<ConsoleKey> TypedDuringWaits { get; init; } = [];
+
+        private readonly List<ConsoleKey> _typed = [];
+
+        public void Wait(TimeSpan duration)
+        {
+            Waits.Add((duration, LastScreen, Reads.Count));
+            _typed.AddRange(TypedDuringWaits);
+            TypedDuringWaits.Clear();
+        }
 
         public void Draw(IReadOnlyList<ScreenLine> lines)
         {

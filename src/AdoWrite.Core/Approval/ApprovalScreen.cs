@@ -94,7 +94,7 @@ public static class ApprovalScreen
         lines.Add(new($"{Describe(request, preview)}{destination} · {request.Organization}", ScreenTone.Dim));
         lines.AddRange(stage switch
         {
-            PromptStage.Ready or PromptStage.Changed when enterIn > 0 => [new ScreenLine($"Read it first: Enter works in {enterIn}…", ScreenTone.Dim)],
+            PromptStage.Ready or PromptStage.Changed when enterIn > 0 => [new ScreenLine($"Read it first: Enter works in {enterIn}…    [any other key] cancel, nothing is posted", ScreenTone.Dim)],
             PromptStage.Ready or PromptStage.Changed => [new ScreenLine(ReadyKeys)],
             PromptStage.Posting => [new ScreenLine("Checking it is unchanged, then posting…", ScreenTone.Dim)],
             PromptStage.Posted => [new ScreenLine($"Done: {note}", ScreenTone.Posted), new ScreenLine(CloseKey)],
