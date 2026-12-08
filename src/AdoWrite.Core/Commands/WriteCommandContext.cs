@@ -70,13 +70,13 @@ internal sealed class WriteCommandContext(
         try
         {
             WriteTarget<TDocument> target = await prepare(cancellationToken);
-            WriteRule rule = target.IsPreview ? WriteRule.Allow : approval.Rules.For(kind);
+            WriteRule rule = target.IsPreview ? WriteRule.Allow : approval.Rules.For(kind, postsReply: target.Body is not null);
             if (rule == WriteRule.Deny)
             {
                 throw new WriteException(
                     "approval",
                     "writeDenied",
-                    $"Not posted. This machine's administrator doesn't allow '{ApprovalRules.CommandOf(kind)}' writes. A dry run still works.",
+                    $"Not posted. This machine's administrator doesn't allow '{ApprovalRules.CommandOf(kind)}' writes{(target.Body is not null && kind != CommentKinds.PullRequestReply ? " with a reply" : "")}. A dry run still works.",
                     ExitCodes.Error);
             }
 
@@ -168,6 +168,8 @@ internal sealed class WriteCommandContext(
         bool compact,
         CancellationToken cancellationToken)
     {
+        // Errors are sorted by code, so a refusal carries the ignored rules in its message, and stays the first error agents read.
+        string ignoredRules = approval.Rules.Problem is { } problem ? $" {problem}" : "";
         ApprovalRequest request;
         try
         {
@@ -177,7 +179,7 @@ internal sealed class WriteCommandContext(
         {
             return await WriteErrorAsync(
                 kind,
-                new SearchError("approval", null, "approvalSaveFailed", $"Not posted. The write could not be saved for its approval window: {exception.Message}", false),
+                new SearchError("approval", null, "approvalSaveFailed", $"Not posted. The write could not be saved for its approval window: {exception.Message}{ignoredRules}", false),
                 ExitCodes.Error,
                 compact,
                 cancellationToken);
@@ -193,8 +195,9 @@ internal sealed class WriteCommandContext(
                     "approval",
                     null,
                     "approvalWindowUnavailable",
-                    "Not posted. Every write waits for its approval window, and none could open here, for example over SSH or without a desktop. "
-                        + "Run the write on the person's desktop, or an administrator can turn approval off for this machine.",
+                    "Not posted. This write waits for its approval window, and none could open here, for example over SSH or without a desktop. "
+                        + "Run the write on the person's desktop, or an administrator can allow this command for this machine."
+                        + ignoredRules,
                     false),
                 ExitCodes.Error,
                 compact,
@@ -212,7 +215,7 @@ internal sealed class WriteCommandContext(
                 request.Id,
                 "Not posted yet. A window is open where the person the token belongs to reads it and presses Enter to post it, or cancels it. "
                     + "Don't assume it was posted: check later with ado-read.")],
-            approval.Rules.Problem is { } problem ? [new SearchError("approval", null, "approvalRulesIgnored", problem, false)] : []);
+            approval.Rules.Problem is { } ignored ? [new SearchError("approval", null, "approvalRulesIgnored", ignored, false)] : []);
         // A window holds the write now, so the agent is told so even when it stopped the command meanwhile.
         await services.JsonOutput.WriteAsync(envelope, compact, CancellationToken.None);
         return ExitCodes.Success;

@@ -54,8 +54,9 @@ printf 'pr vote=allow\npr requeue=allow\nwork-item comment=deny\n' | sudo tee /e
 ```
 
 - **Only an administrator can change them, so an agent can't.** On Windows the tools read `ADO_WRITE_APPROVAL` from the machine scope only, which only an elevated prompt can set; a value set for a process or a user does nothing. On Linux and macOS the file counts only while root owns it and its folder, and the user running the tool can't write either. An agent that runs as an administrator, or as root, can change them too.
-- **A value that can't be read is ignored as a whole**, so every write asks: an unknown command, a rule other than `allow`, `ask` or `deny`, or a command set twice. The write's result then carries an `approvalRulesIgnored` entry in `errors` that says why.
-- **A rule takes effect with the next command.** A write already waiting in its window is refused with `writeDenied` when its command was denied since.
+- **A value that can't be read is ignored as a whole**, so every write asks: an unknown command, a rule other than `allow`, `ask` or `deny`, or a command set twice. The write's result then carries an `approvalRulesIgnored` entry in `errors` that says why, or, when the write is refused, its error message does.
+- **A reply follows the `pr reply` rule too.** `pr resolve` and `pr unresolve` with `--body` also post a reply, so they follow the stricter of their own rule and that of `pr reply`.
+- **A rule takes effect with the next command.** A window reads the rules again before every run, so a write whose command was denied since it was saved, or while its window is open, is refused with `writeDenied`.
 
 ## Writing comments
 

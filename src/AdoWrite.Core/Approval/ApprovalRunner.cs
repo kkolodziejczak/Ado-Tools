@@ -15,7 +15,7 @@ namespace AdoWrite.Approval;
 /// only against the organization it was saved for, and only when it is one of this tool's own.
 /// </summary>
 /// <param name="resources">The resources whose writes this tool has, such as <c>pr</c>; null for every one.</param>
-/// <param name="rules">This machine's rules, read again when the window runs: a command denied since the write was saved is refused.</param>
+/// <param name="rules">Reads this machine's rules, again before every run: a command denied since the write was saved, or while its window is open, is refused.</param>
 public sealed class ApprovalRunner(
     IConfigurationStore configurationStore,
     IAdoWriteSessionFactory sessionFactory,
@@ -23,7 +23,7 @@ public sealed class ApprovalRunner(
     ITokenOwnerLookup? tokenOwners = null,
     TimeProvider? timeProvider = null,
     IReadOnlySet<string>? resources = null,
-    ApprovalRules? rules = null)
+    Func<ApprovalRules>? rules = null)
 {
     /// <summary>Every run of this window uses the token its first run read, so the post goes out as the account the dry run showed.</summary>
     private readonly FirstReadVault _vault = new(credentialVault ?? CredentialVault.ForCurrentPlatform());
@@ -37,7 +37,7 @@ public sealed class ApprovalRunner(
                 $"This tool posts only {string.Join(" and ", resources.Order(StringComparer.Ordinal))} writes, and this is a {request.Command[0]} write. Nothing was posted.");
         }
 
-        if ((rules ?? ApprovalRules.AskForEveryWrite).For(request.Kind) == WriteRule.Deny)
+        if ((rules?.Invoke() ?? ApprovalRules.AskForEveryWrite).For(request.Kind, postsReply: request.Option("--body") is not null) == WriteRule.Deny)
         {
             return Error(
                 "writeDenied",

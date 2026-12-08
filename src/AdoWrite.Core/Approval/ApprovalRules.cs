@@ -4,13 +4,14 @@ using AdoWrite.Reviews;
 namespace AdoWrite.Approval;
 
 /// <summary>What happens to a write that is not a dry run.</summary>
+/// <remarks>Ordered from the most permissive, so the stricter of two rules is the larger.</remarks>
 public enum WriteRule
 {
-    /// <summary>It waits in an approval window of its own until the person posts or cancels it.</summary>
-    Ask,
-
     /// <summary>It posts at once.</summary>
     Allow,
+
+    /// <summary>It waits in an approval window of its own until the person posts or cancels it.</summary>
+    Ask,
 
     /// <summary>It is refused with <c>writeDenied</c>.</summary>
     Deny
@@ -65,6 +66,16 @@ public sealed class ApprovalRules
 
     /// <summary>The rule for the write command whose JSON kind is <paramref name="kind"/>.</summary>
     public WriteRule For(string kind) => _byKind.TryGetValue(kind, out WriteRule rule) ? rule : _default;
+
+    /// <summary>
+    /// The rule for one write: a thread status change that also replies (<paramref name="postsReply"/>)
+    /// follows the stricter of its own rule and the <c>pr reply</c> rule, so a reply is never let through
+    /// by another command's rule.
+    /// </summary>
+    public WriteRule For(string kind, bool postsReply) =>
+        postsReply && kind is ThreadKinds.PullRequestResolve or ThreadKinds.PullRequestUnresolve
+            ? (WriteRule)Math.Max((int)For(kind), (int)For(CommentKinds.PullRequestReply))
+            : For(kind);
 
     public static ApprovalRules Parse(string? value)
     {
