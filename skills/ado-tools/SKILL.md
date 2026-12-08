@@ -54,11 +54,11 @@ Check `status` before you use `results`.
 
 `invalidArguments` from a slice tool usually means the command belongs to another slice (for example `work-item show` given to `ado-read-pr`).
 
-Errors you fix yourself: `projectRequired` and `teamRequired`. Pass `--project` / `--team` (from an earlier result, or from `project list` / `team list`). Don't follow the message's `config init` hint: that rewrites the user's configuration.
+Errors you fix yourself: `projectRequired` and `teamRequired`. Pass `--project` / `--team` (from an earlier result, or from `project list` / `team list`). Don't follow the message's `config set` hint: that changes the user's configuration.
 
-Errors you cannot fix yourself: `configurationNotFound` (the user runs `config init`), `missingPat` and `unauthorized` (the user runs `auth login`), `forbidden` (the token lacks a scope the message names), `privacyPolicyRequired` (the user runs `privacy set`). Tell the user the exact command from the message and wait.
+Errors you cannot fix yourself: `configurationNotFound` (the user runs `auth login`, which sets it up), `missingPat` and `unauthorized` (the user runs `auth login`), `forbidden` (the token lacks a scope the message names), `privacyPolicyRequired` (the user runs `privacy set`). Tell the user the exact command from the message and wait.
 
-**Privacy.** A read result has a `privacy` section. A field that is `null` or empty while `privacy.withheld` names its category (`text`, `comments`, `people`, `customFields`, `images`, `testMessages`, `stackTraces`, `logs`) was withheld by the user's policy. Say that it was withheld; don't guess the content and don't treat it as absent. Names like `person-1a2b3c4d` are aliases (`privacy.aliased`). You may tighten a call with `--privacy <level>` or `--withhold <category>`. Don't change the user's setup on your own: no `config init`, `privacy set` or `privacy reset` unless the user asks, and never to get more content (`privacy reset` blocks every read until the person sets a policy again). `auth login` is always typed by the user.
+**Privacy.** A read result has a `privacy` section. A field that is `null` or empty while `privacy.withheld` names its category (`text`, `comments`, `people`, `customFields`, `images`, `testMessages`, `stackTraces`, `logs`) was withheld by the user's policy. Say that it was withheld; don't guess the content and don't treat it as absent. Names like `person-1a2b3c4d` are aliases (`privacy.aliased`). You may tighten a call with `--privacy <level>` or `--withhold <category>`. Don't change the user's setup on your own: no `config init`, `config set`, `privacy set` or `privacy reset` unless the user asks, and never to get more content (`privacy reset` blocks every read until the person sets a policy again). `auth login` is always typed by the user.
 
 ## 4. Rules
 

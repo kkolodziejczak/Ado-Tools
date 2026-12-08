@@ -13,17 +13,24 @@ internal static class OrganizationSelection
     {
         if (!string.IsNullOrWhiteSpace(organization))
         {
-            if (!Uri.TryCreate(organization.Trim(), UriKind.Absolute, out Uri? organizationUrl))
-            {
-                throw new ConfigurationException(
-                    "invalidOrganizationUrl",
-                    "The organization URL must use the form https://dev.azure.com/{organization}.");
-            }
-
-            return AdoReadConfiguration.Create(organizationUrl).OrganizationUrl;
+            return Parse(organization);
         }
 
         AdoReadConfiguration configuration = await configurationStore.LoadAsync(configPath, cancellationToken);
         return configuration.OrganizationUrl;
+    }
+
+    /// <summary>The canonical organization URL in <paramref name="organization"/>.</summary>
+    /// <exception cref="ConfigurationException">It is not an organization URL.</exception>
+    public static Uri Parse(string organization)
+    {
+        if (!Uri.TryCreate(organization.Trim(), UriKind.Absolute, out Uri? organizationUrl))
+        {
+            throw new ConfigurationException(
+                "invalidOrganizationUrl",
+                "The organization URL must use the form https://dev.azure.com/{organization}.");
+        }
+
+        return AdoReadConfiguration.Create(organizationUrl).OrganizationUrl;
     }
 }

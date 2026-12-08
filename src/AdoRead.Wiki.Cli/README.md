@@ -15,11 +15,10 @@ Needs .NET 10.
 ## Set up
 
 ```powershell
-ado-read-wiki config init --organization https://dev.azure.com/example
 ado-read-wiki auth login
 ```
 
-`auth login` saves a personal access token in your operating system's credential vault and asks you to pick a privacy level. The token needs **Wiki (Read)**, plus **Code (Read)** to open a page from a search result.
+`auth login` asks for your organization and a default project the first time, saves a personal access token in your operating system's credential vault and asks you to pick a privacy level. The token needs **Wiki (Read)**, plus **Code (Read)** to open a page from a search result.
 
 ### Privacy levels
 

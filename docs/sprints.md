@@ -3,7 +3,7 @@
 Work-item and pull-request IDs are organization scoped, but **iterations are team scoped**: Azure DevOps has no organization-wide "current sprint", so the sprint commands need a project and a team. Set them once and they stop being flags:
 
 ```powershell
-ado-read config init --organization https://dev.azure.com/example --project Payments --team "Payments Team"
+ado-read config set --project Payments --team "Payments Team"
 ado-read sprint show --compact
 ```
 

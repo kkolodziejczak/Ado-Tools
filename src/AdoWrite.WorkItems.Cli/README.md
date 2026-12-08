@@ -15,11 +15,10 @@ Needs .NET 10.
 ## Set up
 
 ```powershell
-ado-write-work-item config init --organization https://dev.azure.com/example
 ado-write-work-item auth login
 ```
 
-Every Ado-Tools read and write tool uses the same token from your operating system's credential vault, so a tool you install later needs no login of its own. For writing, that token also needs **Work Items (Read & write)**, plus **Identity (Read)** to mention people by mail address.
+The first `auth login` asks for your organization and a default project and writes the configuration. Every Ado-Tools read and write tool uses the same token from your operating system's credential vault, so a tool you install later needs no login of its own. For writing, that token also needs **Work Items (Read & write)**, plus **Identity (Read)** to mention people by mail address.
 
 ## Commands
 

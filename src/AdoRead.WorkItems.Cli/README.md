@@ -15,11 +15,10 @@ Needs .NET 10.
 ## Set up
 
 ```powershell
-ado-read-work-item config init --organization https://dev.azure.com/example
 ado-read-work-item auth login
 ```
 
-`auth login` saves a personal access token in your operating system's credential vault and asks you to pick a privacy level. The token needs **Work Items (Read)**.
+`auth login` asks for your organization and a default project the first time, saves a personal access token in your operating system's credential vault and asks you to pick a privacy level. The token needs **Work Items (Read)**.
 
 ### Privacy levels
 
