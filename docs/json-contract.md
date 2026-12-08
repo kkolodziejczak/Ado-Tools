@@ -5,11 +5,11 @@ Each JSON result has stable `schemaVersion`, `kind`, `status`, `query`, `generat
 | Exit code | Status | Meaning |
 | ---: | --- | --- |
 | `0` | `success` | Complete lookup with one or more results, or a successful config command. |
-| `0` | `pendingApproval` | A write waits in its own [approval window](writing.md#approving-writes) and nothing is posted yet. Its result has `outcome: "pendingApproval"`, `approvalId` and `message`. |
+| `0` | `pendingApproval` | A write waits in its own [approval window](writing.md#approving-writes) and nothing is posted yet. Its result has `outcome: "pendingApproval"`, `approvalId` and `message`. When the machine's [approval rules](writing.md#approval-rules) were ignored, `errors` has an `approvalRulesIgnored` entry saying why. |
 | `2` | `error` | Invalid command input or configuration. |
 | `3` | `notFound` | Complete work-item, PR, or build lookup found no result, or a write target (pull request, thread, work item, build policy evaluation) does not exist. |
 | `4` | `partial` | One or more PR results were returned with project errors, one or more pipeline runs could not be read completely, requested work-item visual evidence is incomplete, or a build requeue stopped part-way. |
-| `5` | `error` | Authentication, network, timeout, or Azure DevOps error, or a write its approval refused: `approvalWindowUnavailable` when no window could open, `approvalSaveFailed` when it could not be saved for one. |
+| `5` | `error` | Authentication, network, timeout, or Azure DevOps error, or a write its approval refused: `approvalWindowUnavailable` when no window could open, `approvalSaveFailed` when it could not be saved for one, `writeDenied` when the machine's [approval rules](writing.md#approval-rules) deny its command. |
 | `130` | `error` | The command was cancelled where the host can report Ctrl+C. |
 
 A PR response is deliberately partial rather than silently incomplete when a project cannot be searched, and a pipeline response is partial when a run's evidence cannot be read. Agents should consume `results` for `success` and `partial`, then surface the structured `errors` collection before treating the response as complete.

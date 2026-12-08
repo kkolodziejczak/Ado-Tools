@@ -2,7 +2,7 @@
 
 ## Approving writes
 
-Every write waits for your approval. An agent's `ado-write` command doesn't post: it opens a window of its own for that one write and returns. You read it there and press Enter to post it; any other key cancels it.
+By default every write waits for your approval. An agent's `ado-write` command doesn't post: it opens a window of its own for that one write and returns. You read it there and press Enter to post it; any other key cancels it.
 
 ```mermaid
 flowchart TD
@@ -27,8 +27,35 @@ ado-write approval open <id>
 - **What is posted is what was asked.** The command saves the write under `~/.ado-read/approvals` with the text of `--body` or `--body-file`, copies of the `--attach` files and the organization it was checked against, so changing those files or the configuration afterwards doesn't change the post. A saved write that names a file outside its folder, such as `--body-file`, is never shown. A configuration that now points to another organization stops it with `organizationChanged`. Without a home folder to keep it in, the write is refused with `approvalSaveFailed`.
 - **Dry runs** never wait: `--dry-run` still returns the preview at once.
 - **Result.** A write returns `status: "pendingApproval"` with exit code `0` once its window is open. Its result has `outcome: "pendingApproval"`, `approvalId` and a `message`. It doesn't say whether you posted or cancelled it: check with `ado-read`, for example `ado-read pr show <id>`.
-- **Turning approval off.** Only an administrator can: set the machine-level variable `ADO_WRITE_APPROVAL` to `off` on Windows (`setx /M ADO_WRITE_APPROVAL off` in an elevated prompt), or write `off` to `/etc/ado-tools/approval` on Linux and macOS (`sudo mkdir -p /etc/ado-tools && echo off | sudo tee /etc/ado-tools/approval`). The tools read the variable from the machine scope only, so setting it for a process or a user does nothing. The file counts only while root owns it and its folder and the user running the tool can't write either. It takes effect with the next command. With approval off, every write posts at once, as before; any other value, or removing it, turns approval back on.
+- **Approval rules.** An administrator can let some commands post at once, or refuse them: see [Approval rules](#approval-rules).
 - **Limits.** Approval stops an agent that uses `ado-write` as intended, or ignores `--dry-run`, from posting on its own. It doesn't stop a program running as you that sets out to get around it: one that runs the window inside a pseudo-terminal it types into, sends keys to the window's console, clicks it through computer use, or reads the token from your credential vault and calls the Azure DevOps API directly.
+
+### Approval rules
+
+An administrator decides, per command and for everyone on the machine, what a write that is not a dry run does:
+
+| Rule | The write |
+|---|---|
+| `ask` | waits in its approval window (the default) |
+| `allow` | posts at once and returns `success` |
+| `deny` | is refused with `writeDenied` (exit 5); a dry run still works |
+
+The rules are entries `<command>=<allow|ask|deny>`, separated by `;` or new lines. `default=<rule>` covers every command no entry names, and is `ask` unless set; `off` alone means `default=allow`. The commands are `pr comment`, `pr create`, `pr reply`, `pr requeue`, `pr resolve`, `pr unresolve`, `pr vote` and `work-item comment`.
+
+```powershell
+# Windows, in an elevated prompt
+setx /M ADO_WRITE_APPROVAL "pr vote=allow;pr requeue=allow;work-item comment=deny"
+```
+
+```sh
+# Linux and macOS
+sudo mkdir -p /etc/ado-tools
+printf 'pr vote=allow\npr requeue=allow\nwork-item comment=deny\n' | sudo tee /etc/ado-tools/approval
+```
+
+- **Only an administrator can change them, so an agent can't.** On Windows the tools read `ADO_WRITE_APPROVAL` from the machine scope only, which only an elevated prompt can set; a value set for a process or a user does nothing. On Linux and macOS the file counts only while root owns it and its folder, and the user running the tool can't write either. An agent that runs as an administrator, or as root, can change them too.
+- **A value that can't be read is ignored as a whole**, so every write asks: an unknown command, a rule other than `allow`, `ask` or `deny`, or a command set twice. The write's result then carries an `approvalRulesIgnored` entry in `errors` that says why.
+- **A rule takes effect with the next command.** A write already waiting in its window is refused with `writeDenied` when its command was denied since.
 
 ## Writing comments
 

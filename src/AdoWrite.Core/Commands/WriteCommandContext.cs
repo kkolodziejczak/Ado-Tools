@@ -16,8 +16,8 @@ namespace AdoWrite.Commands;
 /// Shared plumbing for the write commands: resolve the target and its input, load configuration,
 /// check the organization, read the token, apply the whole-command timeout, open one session,
 /// and map every expected failure onto a single JSON envelope and exit code. Nothing reaches Azure
-/// DevOps until the target, the input and the configuration are valid. Unless <paramref name="approval"/>
-/// is granted, a write that is not a dry run opens in an approval window of its own instead of posting.
+/// DevOps until the target, the input and the configuration are valid. A write that is not a dry run follows
+/// the rule <paramref name="approval"/> has for its command: it opens in an approval window of its own, posts, or is refused.
 /// </summary>
 internal sealed class WriteCommandContext(
     CommandServices services,
@@ -70,6 +70,16 @@ internal sealed class WriteCommandContext(
         try
         {
             WriteTarget<TDocument> target = await prepare(cancellationToken);
+            WriteRule rule = target.IsPreview ? WriteRule.Allow : approval.Rules.For(kind);
+            if (rule == WriteRule.Deny)
+            {
+                throw new WriteException(
+                    "approval",
+                    "writeDenied",
+                    $"Not posted. This machine's administrator doesn't allow '{ApprovalRules.CommandOf(kind)}' writes. A dry run still works.",
+                    ExitCodes.Error);
+            }
+
             if (!target.IsPreview)
             {
                 approval.Plan?.CheckAttachments(target.Attachments ?? []);
@@ -86,9 +96,17 @@ internal sealed class WriteCommandContext(
             }
 
             string pat = services.PatProvider.GetRequiredPat(configuration.OrganizationUrl);
-            if (!target.IsPreview && approval.Pending is { } pending && approval.Window is { } window)
+            if (rule == WriteRule.Ask)
             {
-                return await RequestApprovalAsync(kind, parseResult, target, configuration.OrganizationUrl, pending, window, compact, cancellationToken);
+                return await RequestApprovalAsync(
+                    kind,
+                    parseResult,
+                    target,
+                    configuration.OrganizationUrl,
+                    approval.Pending ?? throw new InvalidOperationException("A write that asks needs somewhere to wait."),
+                    approval.Window ?? throw new InvalidOperationException("A write that asks needs a window."),
+                    compact,
+                    cancellationToken);
             }
 
             using var requestTimeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
@@ -194,7 +212,7 @@ internal sealed class WriteCommandContext(
                 request.Id,
                 "Not posted yet. A window is open where the person the token belongs to reads it and presses Enter to post it, or cancels it. "
                     + "Don't assume it was posted: check later with ado-read.")],
-            []);
+            approval.Rules.Problem is { } problem ? [new SearchError("approval", null, "approvalRulesIgnored", problem, false)] : []);
         // A window holds the write now, so the agent is told so even when it stopped the command meanwhile.
         await services.JsonOutput.WriteAsync(envelope, compact, CancellationToken.None);
         return ExitCodes.Success;
