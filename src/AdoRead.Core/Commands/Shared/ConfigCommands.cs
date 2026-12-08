@@ -33,11 +33,11 @@ public static class ConfigCommands
         };
         var projectOption = new Option<string?>("--project")
         {
-            Description = $"Default project for the sprint and wiki commands. Discover one with '{names.Invocation("project list")}'."
+            Description = $"Default project for the sprint and wiki commands. Discover one with '{Discovery(names, services, "project list")}'."
         };
         var teamOption = new Option<string?>("--team")
         {
-            Description = $"Default team for the sprint commands. Discover one with '{names.Invocation("team list")}'."
+            Description = $"Default team for the sprint commands. Discover one with '{Discovery(names, services, "team list")}'."
         };
         var command = new Command("init", "Create configuration.");
         command.Options.Add(organizationOption);
@@ -125,11 +125,11 @@ public static class ConfigCommands
         var configOption = CreateConfigOption();
         var projectOption = new Option<string?>("--project")
         {
-            Description = $"Default project for the sprint and wiki commands; empty clears it. Discover one with '{names.Invocation("project list")}'."
+            Description = $"Default project for the sprint and wiki commands; empty clears it. Discover one with '{Discovery(names, services, "project list")}'."
         };
         var teamOption = new Option<string?>("--team")
         {
-            Description = $"Default team for the sprint commands; empty clears it. Discover one with '{names.Invocation("team list")}'."
+            Description = $"Default team for the sprint commands; empty clears it. Discover one with '{Discovery(names, services, "team list")}'."
         };
         var command = new Command("set", "Change the default project or team, and keep the rest of the configuration.");
         command.Options.Add(configOption);
@@ -235,6 +235,10 @@ public static class ConfigCommands
             services.TimeProvider.GetUtcNow());
         await services.JsonOutput.WriteAsync(envelope, compact, cancellationToken);
     }
+
+    /// <summary>Where to find a project or team: the write tools have no discovery commands, so they name the read tool's.</summary>
+    private static string Discovery(ToolCommandNames names, CommandServices services, string command) =>
+        services.ToolKind == ToolKind.Write ? $"ado-read {command}" : names.Invocation(command);
 
     private static Option<string?> CreateConfigOption() => new("--config")
     {

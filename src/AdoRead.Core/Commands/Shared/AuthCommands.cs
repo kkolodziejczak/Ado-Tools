@@ -359,11 +359,15 @@ public static class AuthCommands
         IReadOnlyList<AdoProject> projects;
         try
         {
-            projects = await session.Projects.GetAllAsync(cancellationToken);
+            projects = await WithinRequestTimeoutAsync(session.Projects.GetAllAsync, cancellationToken);
         }
         catch (ProjectCatalogException exception)
         {
             return new Defaults(null, null, TeamExpected: false, exception.Message);
+        }
+        catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
+        {
+            return new Defaults(null, null, TeamExpected: false, NoAnswerInTime);
         }
 
         string? project = Choose("Default project for the sprint and wiki commands", [.. projects.Select(item => item.Name)], services);
@@ -375,17 +379,31 @@ public static class AuthCommands
         IReadOnlyList<AdoTeam> teams;
         try
         {
-            teams = await session.Teams.GetTeamsAsync(project, mine: true, cancellationToken);
+            teams = await WithinRequestTimeoutAsync(token => session.Teams.GetTeamsAsync(project, mine: true, token), cancellationToken);
         }
-        catch (Exception exception) when (AdoReadExceptionTranslator.IsServiceFailure(exception))
+        catch (Exception exception) when (AdoReadExceptionTranslator.IsServiceFailure(exception) && !cancellationToken.IsCancellationRequested)
         {
-            return new Defaults(project, null, TeamExpected: true, AdoReadExceptionTranslator.ProjectFailure(exception).Message);
+            return new Defaults(
+                project,
+                null,
+                TeamExpected: true,
+                exception is OperationCanceledException ? NoAnswerInTime : AdoReadExceptionTranslator.ProjectFailure(exception).Message);
         }
 
         string? team = teams.Count == 1
             ? teams[0].Name
             : Choose("Default team for the sprint commands", [.. teams.Select(item => item.Name)], services);
         return new Defaults(project, team, TeamExpected: teams.Count > 0, Problem: null);
+    }
+
+    private const string NoAnswerInTime = "Azure DevOps didn't answer in time";
+
+    /// <summary>One request for the defaults, bounded like every other request; the person's answers in between are not.</summary>
+    private static async Task<T> WithinRequestTimeoutAsync<T>(Func<CancellationToken, Task<T>> request, CancellationToken cancellationToken)
+    {
+        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        timeout.CancelAfter(TimeSpan.FromSeconds(AdoReadConfiguration.DefaultRequestTimeoutSeconds));
+        return await request(timeout.Token);
     }
 
     private const int MostChoicesListed = 50;

@@ -236,7 +236,36 @@ public sealed class AuthLoginSetupTests
         Assert.Equal("2", Assert.IsType<AdoReadConfiguration>(_store.Saved).DefaultProject);
     }
 
+    [Fact]
+    public async Task StoppingLoginDuringTheTeamLookup_WritesNoConfiguration()
+    {
+        using var stop = new CancellationTokenSource();
+        _sessions.Projects = [Project("Alpha")];
+        _sessions.TeamFailure = new TaskCanceledException();
+        _sessions.BeforeTeams = stop.Cancel;
+
+        int exitCode = await Login(new ScriptedTerminalInput(isInputRedirected: false, answer: Token, "1", "1"), stop.Token, "--organization", OrganizationText);
+
+        Assert.Equal(ExitCodes.Cancelled, exitCode);
+        Assert.Null(_store.Saved);
+    }
+
+    [Fact]
+    public async Task AProjectListThatTimesOut_LeavesTheProjectUnsetAndSaysSo()
+    {
+        _sessions.ProjectsTimeOut = true;
+
+        int exitCode = await Login(new ScriptedTerminalInput(isInputRedirected: false, answer: Token, "1"), "--organization", OrganizationText);
+
+        Assert.Equal(ExitCodes.Success, exitCode);
+        Assert.Null(Assert.IsType<AdoReadConfiguration>(_store.Saved).DefaultProject);
+        Assert.Contains("in time", Result().GetProperty("notice").GetString(), StringComparison.Ordinal);
+    }
+
     private Task<int> Login(ScriptedTerminalInput terminal, params string[] options) =>
+        Login(terminal, CancellationToken.None, options);
+
+    private Task<int> Login(ScriptedTerminalInput terminal, CancellationToken cancellationToken, params string[] options) =>
         new ToolComposition(
                 _store,
                 new JsonOutput(_output),
@@ -247,7 +276,7 @@ public sealed class AuthLoginSetupTests
                 terminalInput: terminal,
                 tokenOwners: _owners)
             .CreateUmbrella("ado-read", [])
-            .InvokeAsync(["auth", "login", .. options, "--compact"], CancellationToken.None);
+            .InvokeAsync(["auth", "login", .. options, "--compact"], cancellationToken);
 
     private JsonElement Envelope() => JsonDocument.Parse(_output.ToString()).RootElement;
 
@@ -298,6 +327,11 @@ public sealed class AuthLoginSetupTests
 
         public Exception? TeamFailure { get; set; }
 
+        public Action? BeforeTeams { get; set; }
+
+        /// <summary>The project list ends as a request whose own timeout ran out.</summary>
+        public bool ProjectsTimeOut { get; set; }
+
         public List<string> Tokens { get; } = [];
 
         public IAdoSession Create(Uri organizationUrl, string pat)
@@ -319,11 +353,14 @@ public sealed class AuthLoginSetupTests
             public ISprintSource Sprints => throw new NotSupportedException();
 
             public Task<IReadOnlyList<AdoProject>> GetAllAsync(CancellationToken cancellationToken) =>
-                factory.ProjectFailure is { } failure ? throw failure : Task.FromResult(factory.Projects);
+                factory.ProjectsTimeOut ? throw new OperationCanceledException()
+                : factory.ProjectFailure is { } failure ? throw failure
+                : Task.FromResult(factory.Projects);
 
             public Task<IReadOnlyList<AdoTeam>> GetTeamsAsync(string project, bool mine, CancellationToken cancellationToken)
             {
                 Assert.True(mine);
+                factory.BeforeTeams?.Invoke();
                 if (factory.TeamFailure is { } failure)
                 {
                     throw failure;
