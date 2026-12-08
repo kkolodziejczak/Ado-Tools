@@ -76,7 +76,7 @@ internal sealed class WriteCommandContext(
                 throw new WriteException(
                     "approval",
                     "writeDenied",
-                    $"Not posted. This machine's administrator doesn't allow '{ApprovalRules.CommandOf(kind)}' writes{(target.Body is not null && kind != CommentKinds.PullRequestReply ? " with a reply" : "")}. A dry run still works.",
+                    $"Not posted. {approval.Rules.DenialOf(kind, postsReply: target.Body is not null)} A dry run still works.",
                     ExitCodes.Error);
             }
 

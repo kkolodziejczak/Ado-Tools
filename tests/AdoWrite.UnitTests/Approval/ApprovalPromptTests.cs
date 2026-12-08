@@ -201,7 +201,7 @@ public sealed class ApprovalPromptTests : IDisposable
     }
 
     [Fact]
-    public async Task Post_UsesTheTokenTheDryRunsShowedTheWriteFor_EvenIfTheVaultChangesMeanwhile()
+    public async Task Post_IsRefused_WhenTheTokenWasReplacedSinceTheDryRun()
     {
         string id = await Save("work-item", "comment", "7", "--body", "As me");
         _factory.BeforeSession = session =>
@@ -211,11 +211,46 @@ public sealed class ApprovalPromptTests : IDisposable
                 _vault.Write(CredentialAccount.For(Fabricated.Organization), "someone-elses-token");
             }
         };
+        var console = new ScriptedConsole(ConsoleKey.Enter);
 
-        await Prompt(new ScriptedConsole(ConsoleKey.Enter), id);
+        await Prompt(console, id);
 
-        Assert.Single(_session.FakeWorkItems.Added);
-        Assert.Equal("fabricated-token", _factory.Pat);
+        Assert.Empty(_session.FakeWorkItems.Added);
+        Assert.Contains("tokenChanged", console.LastScreen);
+        Assert.DoesNotContain("may have reached", console.LastScreen);
+    }
+
+    [Fact]
+    public async Task Post_IsRefused_WhenTheTokenWasRemovedSinceTheDryRun()
+    {
+        string id = await Save("work-item", "comment", "7", "--body", "Logged out");
+        _factory.BeforeSession = session =>
+        {
+            if (session == 2)
+            {
+                _vault.Remove(CredentialAccount.For(Fabricated.Organization));
+            }
+        };
+        var console = new ScriptedConsole(ConsoleKey.Enter);
+
+        await Prompt(console, id);
+
+        Assert.Empty(_session.FakeWorkItems.Added);
+        Assert.Contains("tokenChanged", console.LastScreen);
+    }
+
+    [Fact]
+    public async Task ARefusalBeforeAnythingWasSent_DoesNotWarnThatPartMayHaveReachedAzureDevOps()
+    {
+        string id = await Save("pr", "comment", "42", "--body", "Denied while open");
+        int reads = 0;
+        var console = new ScriptedConsole(ConsoleKey.Enter);
+        var runner = new ApprovalRunner(new FixedConfigurationStore(), _factory, _vault, new FakeTokenOwners(), TimeProvider.System, rules: () => ApprovalRules.Parse(++reads >= 3 ? "pr comment=deny" : ""));
+
+        await new ApprovalPrompt(_pending, runner, console, enterDelaySeconds: 0).RunAsync(id, CancellationToken.None);
+
+        Assert.Contains("writeDenied", console.LastScreen);
+        Assert.DoesNotContain("may have reached", console.LastScreen);
     }
 
     [Fact]

@@ -67,6 +67,12 @@ public sealed class ApprovalRules
     /// <summary>The rule for the write command whose JSON kind is <paramref name="kind"/>.</summary>
     public WriteRule For(string kind) => _byKind.TryGetValue(kind, out WriteRule rule) ? rule : _default;
 
+    /// <summary>Why a denied write was denied: the command whose rule denies it, which for a reply sent with a status change may be <c>pr reply</c>.</summary>
+    public string DenialOf(string kind, bool postsReply) =>
+        For(kind) == WriteRule.Deny || !postsReply || kind is not (ThreadKinds.PullRequestResolve or ThreadKinds.PullRequestUnresolve)
+            ? $"This machine's administrator doesn't allow '{CommandOf(kind)}' writes."
+            : $"This machine's administrator doesn't allow 'pr reply' writes, and this '{CommandOf(kind)}' posts a reply.";
+
     /// <summary>
     /// The rule for one write: a thread status change that also replies (<paramref name="postsReply"/>)
     /// follows the stricter of its own rule and the <c>pr reply</c> rule, so a reply is never let through

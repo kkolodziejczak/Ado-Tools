@@ -36,7 +36,10 @@ public enum PromptStage
     PreviewFailed,
 
     Posted,
-    NotPosted
+    NotPosted,
+
+    /// <summary>The window refused to post before sending anything.</summary>
+    Refused
 }
 
 /// <summary>
@@ -98,6 +101,11 @@ public static class ApprovalScreen
             PromptStage.Ready or PromptStage.Changed => [new ScreenLine(ReadyKeys)],
             PromptStage.Posting => [new ScreenLine("Checking it is unchanged, then posting…", ScreenTone.Dim)],
             PromptStage.Posted => [new ScreenLine($"Done: {note}", ScreenTone.Posted), new ScreenLine(CloseKey)],
+            PromptStage.Refused =>
+            [
+                new ScreenLine($"Not posted: {note}", ScreenTone.Failed),
+                new ScreenLine(CloseKey)
+            ],
             PromptStage.NotPosted =>
             [
                 new ScreenLine($"Not posted, or only partly: {note}", ScreenTone.Failed),

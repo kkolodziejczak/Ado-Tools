@@ -37,11 +37,11 @@ public sealed class ApprovalRunner(
                 $"This tool posts only {string.Join(" and ", resources.Order(StringComparer.Ordinal))} writes, and this is a {request.Command[0]} write. Nothing was posted.");
         }
 
-        if ((rules?.Invoke() ?? ApprovalRules.AskForEveryWrite).For(request.Kind, postsReply: request.Option("--body") is not null) == WriteRule.Deny)
+        ApprovalRules current = rules?.Invoke() ?? ApprovalRules.AskForEveryWrite;
+        bool postsReply = request.Option("--body") is not null;
+        if (current.For(request.Kind, postsReply) == WriteRule.Deny)
         {
-            return Error(
-                "writeDenied",
-                $"This machine's administrator doesn't allow '{ApprovalRules.CommandOf(request.Kind)}' writes. Nothing was posted.");
+            return Error("writeDenied", $"{current.DenialOf(request.Kind, postsReply)} Nothing was posted.");
         }
 
         AdoReadConfiguration configuration;
@@ -59,6 +59,13 @@ public sealed class ApprovalRunner(
             return Error(
                 "organizationChanged",
                 $"The configuration now points to {configuration.OrganizationUrl}, but this write was requested for {request.Organization}. Nothing was posted.");
+        }
+
+        if (_vault.ChangedSinceFirstRead(CredentialAccount.For(request.Organization)))
+        {
+            return Error(
+                "tokenChanged",
+                $"The token for {request.Organization} was replaced or removed since this window read it. Nothing was posted; ask for the write again.");
         }
 
         // The post sends only what the person approved; a dry run sends nothing either way.
@@ -85,10 +92,15 @@ public sealed class ApprovalRunner(
         return document.RootElement.Clone();
     }
 
+    /// <summary>A refusal of this window's own, before any request: nothing reached Azure DevOps.</summary>
     internal static JsonElement Error(string code, string message) =>
-        JsonSerializer.SerializeToElement(new { status = "error", errors = new[] { new { code, message } } });
+        JsonSerializer.SerializeToElement(new { status = "error", refusedBeforeSending = true, errors = new[] { new { code, message } } });
 
-    /// <summary>A vault that keeps the first secret it read for each account; a later change in the real vault doesn't reach this window.</summary>
+    /// <summary>
+    /// A vault that keeps the first secret it read for each account, so every run of the window uses the
+    /// token the dry run showed. A token replaced or removed in the real vault since then stops the window
+    /// instead (<see cref="ChangedSinceFirstRead"/>): it is neither the old token nor the new one.
+    /// </summary>
     private sealed class FirstReadVault(ICredentialVault inner) : ICredentialVault
     {
         private readonly Dictionary<string, string?> _read = new(StringComparer.Ordinal);
@@ -105,6 +117,9 @@ public sealed class ApprovalRunner(
 
             return secret;
         }
+
+        public bool ChangedSinceFirstRead(string account) =>
+            _read.TryGetValue(account, out string? first) && inner.Read(account) != first;
 
         public void Write(string account, string secret) => throw new NotSupportedException("The approval window never changes the credential vault.");
 
