@@ -7,14 +7,18 @@ namespace AdoWrite.Approval;
 /// </summary>
 public sealed class WriteApproval
 {
-    private WriteApproval(PendingWrites? pending, IApprovalWindow? window)
+    private WriteApproval(PendingWrites? pending, IApprovalWindow? window, ApprovedPlan? plan = null)
     {
         Pending = pending;
         Window = window;
+        Plan = plan;
     }
 
     /// <summary>Posts directly. Only code can choose it: no command-line option or user setting reaches it.</summary>
     public static WriteApproval Granted { get; } = new(null, null);
+
+    /// <summary>The approval window's post: it sends only what <paramref name="plan"/> says the person approved.</summary>
+    internal static WriteApproval Approved(ApprovedPlan plan) => new(null, null, plan);
 
     /// <summary>Saves every write in <paramref name="pending"/> and opens it in <paramref name="window"/>.</summary>
     public static WriteApproval Required(PendingWrites pending, IApprovalWindow window) => new(pending, window);
@@ -34,4 +38,6 @@ public sealed class WriteApproval
     internal PendingWrites? Pending { get; }
 
     internal IApprovalWindow? Window { get; }
+
+    internal ApprovedPlan? Plan { get; }
 }

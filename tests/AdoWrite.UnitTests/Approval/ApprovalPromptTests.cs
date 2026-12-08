@@ -2,7 +2,9 @@ using System.Text.Json;
 using AdoRead.Commands;
 using AdoRead.Credentials;
 using AdoRead.Output;
+using AdoWrite.AzureDevOps;
 using AdoWrite.Commands;
+using Microsoft.TeamFoundation.Policy.WebApi;
 using Microsoft.TeamFoundation.SourceControl.WebApi;
 
 namespace AdoWrite.UnitTests.Approval;
@@ -112,6 +114,68 @@ public sealed class ApprovalPromptTests : IDisposable
     }
 
     [Fact]
+    public async Task Enter_CountsOnlyAfterTheWriteWasShownForTwoSeconds()
+    {
+        string id = await Save("pr", "comment", "42", "--body", "Read me first");
+        var console = new ScriptedConsole(ConsoleKey.Enter);
+
+        await new ApprovalPrompt(_pending, Runner(), console).RunAsync(id, CancellationToken.None);
+
+        Assert.Equal([TimeSpan.FromSeconds(1), TimeSpan.FromSeconds(1)], console.Waits.Select(wait => wait.Duration));
+        Assert.All(console.Waits, wait => Assert.Contains("Read it first: Enter works in", wait.Screen));
+        Assert.All(console.Waits, wait => Assert.DoesNotContain(ApprovalScreen.ReadyKeys, wait.Screen));
+        Assert.Equal(0, console.Waits[^1].ReadsBefore);
+        Assert.True(console.Reads[0].DiscardedAfterLastDraw);
+        Assert.Single(_session.FakePullRequests.CreatedThreads);
+    }
+
+    [Fact]
+    public async Task AnyOtherKey_PressedDuringTheCountdown_Cancels()
+    {
+        string id = await Save("pr", "comment", "42", "--body", "Not this");
+        var console = new ScriptedConsole(ConsoleKey.Enter) { TypedDuringWaits = [ConsoleKey.Escape] };
+
+        await new ApprovalPrompt(_pending, Runner(), console).RunAsync(id, CancellationToken.None);
+
+        Assert.Empty(_session.FakePullRequests.CreatedThreads);
+        Assert.Empty(console.Reads);
+    }
+
+    [Fact]
+    public async Task Resolve_WhoseReplyIsAlreadyPosted_StillSetsTheApprovedStatus()
+    {
+        string chart = Path.Combine(Directory.CreateDirectory(Path.Combine(_root, "agent")).FullName, "chart.png");
+        await File.WriteAllBytesAsync(chart, [1, 2, 3]);
+        AddThread(7, CommentThreadStatus.Active);
+        _session.FakePullRequests.KeepsCreated = true;
+        string first = await Save("pr", "resolve", "42", "--thread", "7", "--body", "Done", "--attach", chart);
+        await Prompt(new ScriptedConsole(ConsoleKey.Enter), first);
+        _session.FakePullRequests.ChangeStatusElsewhere(7, CommentThreadStatus.Active);
+        string again = await Save("pr", "resolve", "42", "--thread", "7", "--body", "Done", "--attach", chart);
+        var console = new ScriptedConsole(ConsoleKey.Enter);
+
+        await Prompt(console, again);
+
+        Assert.Contains("duplicate", console.Screens[1]);
+        Assert.Contains("Done: changed", console.LastScreen);
+        Assert.Equal(CommentThreadStatus.Fixed, _session.FakePullRequests.StatusUpdates[^1].Status);
+        Assert.Single(_session.FakePullRequests.CreatedComments);
+    }
+
+    [Fact]
+    public async Task PersonMentionedByMailAndById_IsShownAndPostedOnce()
+    {
+        string id = await Save("work-item", "comment", "7", "--body", "Hi", "--mention", "reviewer@example.com", "--mention", Fabricated.Reviewer.Id.ToString());
+        var console = new ScriptedConsole(ConsoleKey.Enter);
+
+        await Prompt(console, id);
+
+        Assert.Contains("Mentions: Example Reviewer (reviewer@example.com)\n", console.Screens[1] + "\n");
+        string posted = Assert.Single(_session.FakeWorkItems.Added).Markdown;
+        Assert.Single(System.Text.RegularExpressions.Regex.Matches(posted, "@<"));
+    }
+
+    [Fact]
     public async Task KeysTypedBeforeAScreenWasShown_NeverDecideIt()
     {
         string id = await Save("pr", "comment", "42", "--body", "Read me first");
@@ -129,11 +193,42 @@ public sealed class ApprovalPromptTests : IDisposable
         var console = new ScriptedConsole(ConsoleKey.Enter);
         var other = new FixedConfigurationStore { Organization = new Uri("https://dev.azure.com/second/") };
 
-        await new ApprovalPrompt(_pending, new ApprovalRunner(other, _factory, _vault, new FakeTokenOwners(), TimeProvider.System), console)
+        await new ApprovalPrompt(_pending, new ApprovalRunner(other, _factory, _vault, new FakeTokenOwners(), TimeProvider.System), console, enterDelaySeconds: 0)
             .RunAsync(id, CancellationToken.None);
 
         Assert.Empty(_session.FakeWorkItems.Added);
         Assert.Contains("organizationChanged", console.LastScreen);
+    }
+
+    [Fact]
+    public async Task Post_UsesTheTokenTheDryRunsShowedTheWriteFor_EvenIfTheVaultChangesMeanwhile()
+    {
+        string id = await Save("work-item", "comment", "7", "--body", "As me");
+        _factory.BeforeSession = session =>
+        {
+            if (session == 2)
+            {
+                _vault.Write(CredentialAccount.For(Fabricated.Organization), "someone-elses-token");
+            }
+        };
+
+        await Prompt(new ScriptedConsole(ConsoleKey.Enter), id);
+
+        Assert.Single(_session.FakeWorkItems.Added);
+        Assert.Equal("fabricated-token", _factory.Pat);
+    }
+
+    [Fact]
+    public async Task SliceTool_RunsOnlyItsOwnWrites()
+    {
+        string id = await Save("pr", "comment", "42", "--body", "Not for the work-item tool");
+        var console = new ScriptedConsole(ConsoleKey.Enter);
+        var workItemsOnly = new ApprovalRunner(new FixedConfigurationStore(), _factory, _vault, new FakeTokenOwners(), TimeProvider.System, resources: new HashSet<string> { "work-item" });
+
+        await new ApprovalPrompt(_pending, workItemsOnly, console, enterDelaySeconds: 0).RunAsync(id, CancellationToken.None);
+
+        Assert.Empty(_session.FakePullRequests.CreatedThreads);
+        Assert.Contains("writeNotInThisTool", console.LastScreen);
     }
 
     [Fact]
@@ -153,6 +248,149 @@ public sealed class ApprovalPromptTests : IDisposable
 
         Assert.Contains("Not posted, or only partly", console.LastScreen);
         Assert.DoesNotContain("Done: ", console.LastScreen);
+    }
+
+    [Fact]
+    public async Task AttachmentChangedAfterTheLastDryRun_IsNotPosted()
+    {
+        string chart = Path.Combine(Directory.CreateDirectory(Path.Combine(_root, "agent")).FullName, "chart.png");
+        await File.WriteAllBytesAsync(chart, [1, 2, 3]);
+        string id = await Save("work-item", "comment", "7", "--body", "See chart", "--attach", chart);
+        string copy = Assert.Single(Directory.GetFiles(Path.Combine(_root, id, "attachments"), "*", SearchOption.AllDirectories));
+        // The second dry run has read the copy when its session opens; the post reads it again.
+        _factory.BeforeSession = session =>
+        {
+            if (session == 2)
+            {
+                File.WriteAllBytes(copy, [6, 6, 6]);
+            }
+        };
+        var console = new ScriptedConsole(ConsoleKey.Enter);
+
+        await Prompt(console, id);
+
+        Assert.Empty(_session.FakeWorkItems.Uploads);
+        Assert.Empty(_session.FakeWorkItems.Added);
+        Assert.Contains("attachmentChanged", console.LastScreen);
+    }
+
+    [Fact]
+    public async Task ExistingPullRequest_ThatIsGoneBeforeThePost_IsNotCreated()
+    {
+        _session.FakeCreation.Active.Add(new GitPullRequest
+        {
+            PullRequestId = 77,
+            Title = "Earlier",
+            SourceRefName = "refs/heads/feature/retry",
+            TargetRefName = "refs/heads/main"
+        });
+        string id = await Save("pr", "create", "--project", Fabricated.Project, "--repository", Fabricated.Repository, "--source", "feature/retry", "--title", "Retry", "--body", "Never shown");
+        _factory.BeforeSession = session =>
+        {
+            if (session == 3)
+            {
+                _session.FakeCreation.Active.Clear();
+            }
+        };
+        var console = new ScriptedConsole(ConsoleKey.Enter);
+
+        await Prompt(console, id);
+
+        Assert.Contains("already", console.Screens[1]);
+        Assert.Empty(_session.FakeCreation.Created);
+        Assert.Contains("nothing was sent", console.LastScreen);
+    }
+
+    [Fact]
+    public async Task NamedBuildShownInProgress_ThatFinishesBeforeThePost_IsNotRequeued()
+    {
+        Guid running = Guid.Parse("00000000-0000-0000-0000-00000000e001");
+        Guid expired = Guid.Parse("00000000-0000-0000-0000-00000000e002");
+        _session.FakeReviews.Evaluations.AddRange(
+        [
+            FakePullRequestReviewClient.Build(running, PolicyEvaluationStatus.Running, """{"buildId":504}""", "CI"),
+            FakePullRequestReviewClient.Build(expired, PolicyEvaluationStatus.Approved, """{"isExpired":true,"buildId":501}""", "Lint")
+        ]);
+        string id = await Save("pr", "requeue", "42", "--evaluation", running.ToString(), "--evaluation", expired.ToString());
+        _factory.BeforeSession = session =>
+        {
+            if (session == 3)
+            {
+                _session.FakeReviews.Evaluations[0] = FakePullRequestReviewClient.Build(running, PolicyEvaluationStatus.Rejected, """{"isExpired":false,"buildId":504}""", "CI");
+            }
+        };
+
+        await Prompt(new ScriptedConsole(ConsoleKey.Enter), id);
+
+        Assert.Equal([expired], _session.FakeReviews.Requeued.Select(requeue => requeue.EvaluationId));
+    }
+
+    [Fact]
+    public async Task LineComment_OnAPullRequestThatGotNewChangesBeforeThePost_IsNotPosted()
+    {
+        string id = await Save("pr", "comment", "42", "--file", "/src/App.cs", "--line", "2", "--body", "Why twice?");
+        _factory.BeforeSession = session =>
+        {
+            if (session == 3)
+            {
+                _session.FakePullRequests.Iterations.Add(new GitPullRequestIteration
+                {
+                    Id = 4,
+                    SourceRefCommit = new GitCommitRef { CommitId = Fabricated.SourceCommit },
+                    CommonRefCommit = new GitCommitRef { CommitId = Fabricated.BaseCommit }
+                });
+            }
+        };
+        var console = new ScriptedConsole(ConsoleKey.Enter);
+
+        await Prompt(console, id);
+
+        Assert.Empty(_session.FakePullRequests.CreatedThreads);
+        Assert.Contains("iterationChanged", console.LastScreen);
+    }
+
+    [Fact]
+    public async Task MentionedPerson_IsPostedAsTheIdentityTheDryRunShowed()
+    {
+        string id = await Save("work-item", "comment", "7", "--body", "Please look", "--mention", "reviewer@example.com");
+        _factory.BeforeSession = session =>
+        {
+            if (session == 3)
+            {
+                _session.FakePeople.Matches["reviewer@example.com"] = [new Person(Guid.Parse("00000000-0000-0000-0000-00000000bad1"), "Someone Else")];
+            }
+        };
+
+        await Prompt(new ScriptedConsole(ConsoleKey.Enter), id);
+
+        string posted = Assert.Single(_session.FakeWorkItems.Added).Markdown;
+        Assert.Contains(Fabricated.Reviewer.Id.ToString("D").ToUpperInvariant(), posted);
+        Assert.DoesNotContain("BAD1", posted);
+    }
+
+    [Theory]
+    [InlineData("--body-file=BODY")]
+    [InlineData("--body-file:BODY")]
+    [InlineData("--attach=BODY")]
+    [InlineData("--attach:BODY")]
+    [InlineData("--attach")]
+    [InlineData("--mention:someone@example.com")]
+    [InlineData("--mention someone@example.com")]
+    [InlineData("-m someone@example.com")]
+    [InlineData(null)]
+    public async Task HandWrittenRequest_ThatReadsAFileOutsideItsFolder_IsNeverShown(string? argument)
+    {
+        string body = Path.Combine(Directory.CreateDirectory(Path.Combine(_root, "agent")).FullName, "body.md");
+        await File.WriteAllTextAsync(body, "Shown text");
+        string id = "20260101-000000-0123abcd";
+        Directory.CreateDirectory(Path.Combine(_root, id));
+        string?[] arguments = argument is null ? ["7", "--body=Hi", null] : ["7", "--body=Hi", .. argument.Replace("BODY", body, StringComparison.Ordinal).Split(' ')];
+        await File.WriteAllTextAsync(
+            Path.Combine(_root, id, "request.json"),
+            JsonSerializer.Serialize(new { id, kind = "workItemComment", arguments, organization = Fabricated.Organization, requestedAtUtc = DateTimeOffset.UtcNow }));
+
+        Assert.Null(_pending.Claim(id));
+        Assert.False(Directory.Exists(Path.Combine(_root, id)));
     }
 
     [Fact]
@@ -180,6 +418,85 @@ public sealed class ApprovalPromptTests : IDisposable
         Assert.Equal("a<U+E0041>b", ApprovalScreen.Printable("a\U000E0041b"));
         Assert.DoesNotContain('\u2028', screen);
         Assert.DoesNotContain(screen.Replace("\n", string.Empty, StringComparison.Ordinal), character => char.IsControl(character));
+    }
+
+    [Theory]
+    [InlineData("\uFE0F")]
+    [InlineData("\U000E0100")]
+    [InlineData("\u034F")]
+    [InlineData("\u180B")]
+    [InlineData("\u3164")]
+    [InlineData("\uE000")]
+    [InlineData("\u0378")]
+    public void Screen_ShowsInvisibleCharactersAsCodes(string invisible)
+    {
+        string shown = ApprovalScreen.Printable("a" + invisible + "b");
+
+        Assert.Equal($"a<U+{char.ConvertToUtf32(invisible, 0):X4}>b", shown);
+    }
+
+    [Fact]
+    public void Screen_KeepsAccentsThatCombineWithALetter() =>
+        Assert.Equal("e\u0301", ApprovalScreen.Printable("e\u0301"));
+
+    [Fact]
+    public async Task Screen_NamesThePeopleAMentionResolvedTo()
+    {
+        Guid byId = Guid.Parse("00000000-0000-0000-0000-00000000c003");
+        _session.FakePeople.ById[byId] = new Person(byId, "Third Person");
+        string id = await Save("work-item", "comment", "7", "--body", "Hi", "--mention", "reviewer@example.com", "--mention", byId.ToString());
+        var console = new ScriptedConsole(ConsoleKey.Escape);
+
+        await Prompt(console, id);
+
+        Assert.Contains($"Mentions: {Fabricated.Reviewer.DisplayName} (reviewer@example.com), Third Person ({byId})", console.Screens[1]);
+    }
+
+    [Fact]
+    public void Screen_TellsBuildsWithTheSameNameApart()
+    {
+        JsonElement preview = JsonSerializer.SerializeToElement(new
+        {
+            status = "success",
+            results = new object[]
+            {
+                new { evaluationId = "00000000-0000-0000-0000-00000000e001", name = "CI", status = "rejected", buildId = 501, outcome = "preview" },
+                new { evaluationId = "00000000-0000-0000-0000-00000000e002", name = "CI", status = "running", buildId = 502, outcome = "inProgress" }
+            }
+        });
+
+        string screen = string.Join('\n', ApprovalScreen.Render(Request("pullRequestRequeue", "42"), PromptStage.Ready, preview).Select(line => line.Text));
+
+        Assert.Contains("Build CI (evaluation 00000000-0000-0000-0000-00000000e001, build 501, rejected): preview", screen);
+        Assert.Contains("Build CI (evaluation 00000000-0000-0000-0000-00000000e002, build 502, running): inProgress", screen);
+    }
+
+    [Fact]
+    public void Screen_RepeatsWhereANewPullRequestGoesNextToTheKeys()
+    {
+        JsonElement preview = Envelope(new
+        {
+            outcome = "preview",
+            title = "Add export",
+            sourceRefName = "refs/heads/feature/export",
+            targetRefName = "refs/heads/main",
+            project = "Fabricated App",
+            repository = "Fabricated.Repo",
+            description = string.Join('\n', Enumerable.Repeat("long", 200))
+        });
+
+        IReadOnlyList<ScreenLine> lines = ApprovalScreen.Render(Request("pullRequestCreate", "--title=Add export"), PromptStage.Ready, preview);
+
+        Assert.Contains("Fabricated App/Fabricated.Repo  feature/export → main", lines[^2].Text);
+        Assert.Equal(ApprovalScreen.ReadyKeys, lines[^1].Text);
+    }
+
+    [Fact]
+    public void Done_SaysWhatHappenedToTheReplyAsWellAsTheStatus()
+    {
+        JsonElement posted = Envelope(new { outcome = "unchanged", url = "https://example.invalid/42", comment = new { outcome = "created" } });
+
+        Assert.Equal("unchanged, reply created · https://example.invalid/42", ApprovalPreview.Done(posted));
     }
 
     [Fact]
@@ -251,9 +568,11 @@ public sealed class ApprovalPromptTests : IDisposable
             Comments = [Fabricated.CommentBy(1, "Please rename this.", Fabricated.Reviewer)]
         });
 
+    /// <summary>The window without its pause before Enter counts, which <see cref="Enter_CountsOnlyAfterTheWriteWasShownForTwoSeconds"/> covers.</summary>
     private Task Prompt(ScriptedConsole console, string id) =>
-        new ApprovalPrompt(_pending, new ApprovalRunner(new FixedConfigurationStore(), _factory, _vault, new FakeTokenOwners(), TimeProvider.System), console)
-            .RunAsync(id, CancellationToken.None);
+        new ApprovalPrompt(_pending, Runner(), console, enterDelaySeconds: 0).RunAsync(id, CancellationToken.None);
+
+    private ApprovalRunner Runner() => new(new FixedConfigurationStore(), _factory, _vault, new FakeTokenOwners(), TimeProvider.System);
 
     /// <summary>Saves a write as an agent's command would, and returns its ID.</summary>
     private async Task<string> Save(params string[] args)
@@ -279,7 +598,7 @@ public sealed class ApprovalPromptTests : IDisposable
     {
         public string? Id { get; private set; }
 
-        public bool Open(string id)
+        public bool Open(string id, CancellationToken cancellationToken)
         {
             Id = id;
             return true;
@@ -311,7 +630,27 @@ public sealed class ApprovalPromptTests : IDisposable
             return new ConsoleKeyInfo('\0', key, false, false, false);
         }
 
-        public void DiscardTypedKeys() => _discardedSinceDraw = true;
+        public IReadOnlyList<ConsoleKey> DiscardTypedKeys()
+        {
+            _discardedSinceDraw = true;
+            ConsoleKey[] typed = [.. _typed];
+            _typed.Clear();
+            return typed;
+        }
+
+        public List<(TimeSpan Duration, string Screen, int ReadsBefore)> Waits { get; } = [];
+
+        /// <summary>Keys the person types while the window waits, which the next discard drops and returns.</summary>
+        public List<ConsoleKey> TypedDuringWaits { get; init; } = [];
+
+        private readonly List<ConsoleKey> _typed = [];
+
+        public void Wait(TimeSpan duration)
+        {
+            Waits.Add((duration, LastScreen, Reads.Count));
+            _typed.AddRange(TypedDuringWaits);
+            TypedDuringWaits.Clear();
+        }
 
         public void Draw(IReadOnlyList<ScreenLine> lines)
         {

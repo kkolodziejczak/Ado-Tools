@@ -12,17 +12,29 @@ namespace AdoWrite.Approval;
 /// <summary>
 /// Runs a pending write in this process, through the same commands an agent calls, with approval
 /// granted: the approval window's only way to post. Returns the command's JSON envelope. A write runs
-/// only against the organization it was saved for.
+/// only against the organization it was saved for, and only when it is one of this tool's own.
 /// </summary>
+/// <param name="resources">The resources whose writes this tool has, such as <c>pr</c>; null for every one.</param>
 public sealed class ApprovalRunner(
     IConfigurationStore configurationStore,
     IAdoWriteSessionFactory sessionFactory,
     ICredentialVault? credentialVault = null,
     ITokenOwnerLookup? tokenOwners = null,
-    TimeProvider? timeProvider = null)
+    TimeProvider? timeProvider = null,
+    IReadOnlySet<string>? resources = null)
 {
+    /// <summary>Every run of this window uses the token its first run read, so the post goes out as the account the dry run showed.</summary>
+    private readonly FirstReadVault _vault = new(credentialVault ?? CredentialVault.ForCurrentPlatform());
+
     public async Task<JsonElement> RunAsync(ApprovalRequest request, bool preview, CancellationToken cancellationToken)
     {
+        if (resources is not null && !resources.Contains(request.Command[0]))
+        {
+            return Error(
+                "writeNotInThisTool",
+                $"This tool posts only {string.Join(" and ", resources.Order(StringComparer.Ordinal))} writes, and this is a {request.Command[0]} write. Nothing was posted.");
+        }
+
         AdoReadConfiguration configuration;
         try
         {
@@ -40,22 +52,25 @@ public sealed class ApprovalRunner(
                 $"The configuration now points to {configuration.OrganizationUrl}, but this write was requested for {request.Organization}. Nothing was posted.");
         }
 
+        // The post sends only what the person approved; a dry run sends nothing either way.
+        WriteApproval approval = !preview && request.Approved is { } plan ? WriteApproval.Approved(plan) : WriteApproval.Granted;
         using var output = new StringWriter();
         CommandApplication application = new ToolComposition(
                 // The command uses the configuration checked here, so a change on disk can't redirect it.
                 new CheckedConfiguration(configuration, configurationStore.DefaultPath),
                 new JsonOutput(output),
                 timeProvider ?? TimeProvider.System,
-                credentialVault: credentialVault,
+                credentialVault: _vault,
                 toolKind: ToolKind.Write,
                 tokenOwners: tokenOwners)
             .CreateUmbrella(
                 "ado-write",
                 [
-                    PullRequestWriteModule.Create(sessionFactory, WriteApproval.Granted),
-                    WorkItemCommentModule.Create(sessionFactory, WriteApproval.Granted)
+                    PullRequestWriteModule.Create(sessionFactory, approval),
+                    WorkItemCommentModule.Create(sessionFactory, approval)
                 ]);
-        string[] arguments = [.. request.Command, .. request.Arguments, .. preview ? ["--dry-run"] : Array.Empty<string>(), "--compact"];
+        // The window's own options come first, so no saved argument, even one left waiting for a value, can take them.
+        string[] arguments = [.. request.Command, .. preview ? ["--dry-run"] : Array.Empty<string>(), "--compact", .. request.Arguments];
         await application.InvokeAsync(arguments, cancellationToken);
         using JsonDocument document = JsonDocument.Parse(output.ToString());
         return document.RootElement.Clone();
@@ -63,6 +78,29 @@ public sealed class ApprovalRunner(
 
     internal static JsonElement Error(string code, string message) =>
         JsonSerializer.SerializeToElement(new { status = "error", errors = new[] { new { code, message } } });
+
+    /// <summary>A vault that keeps the first secret it read for each account; a later change in the real vault doesn't reach this window.</summary>
+    private sealed class FirstReadVault(ICredentialVault inner) : ICredentialVault
+    {
+        private readonly Dictionary<string, string?> _read = new(StringComparer.Ordinal);
+
+        public string Kind => inner.Kind;
+
+        public string? Read(string account)
+        {
+            if (!_read.TryGetValue(account, out string? secret))
+            {
+                secret = inner.Read(account);
+                _read[account] = secret;
+            }
+
+            return secret;
+        }
+
+        public void Write(string account, string secret) => throw new NotSupportedException("The approval window never changes the credential vault.");
+
+        public bool Remove(string account) => throw new NotSupportedException("The approval window never changes the credential vault.");
+    }
 
     /// <summary>One configuration, already loaded and checked against the write's organization.</summary>
     private sealed class CheckedConfiguration(AdoReadConfiguration configuration, string defaultPath) : IConfigurationStore

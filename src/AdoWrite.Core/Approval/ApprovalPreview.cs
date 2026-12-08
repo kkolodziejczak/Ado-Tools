@@ -24,7 +24,7 @@ public static class ApprovalPreview
                     lines.Add("Draft: yes");
                 }
 
-                AddList(lines, "Reviewers", result, "reviewers", reviewer => String(reviewer, "input"));
+                AddList(lines, "Reviewers", result, "reviewers", PersonName);
                 AddList(lines, "Work items", result, "workItems", item => item.ValueKind == JsonValueKind.Number ? item.GetInt32().ToString(CultureInfo.InvariantCulture) : null);
             }
 
@@ -38,9 +38,9 @@ public static class ApprovalPreview
                 lines.Add($"Thread status: {previousStatus} → {String(result, "status")}");
             }
 
-            if (String(result, "evaluationId") is not null)
+            if (String(result, "evaluationId") is { } evaluation)
             {
-                lines.Add($"Build {String(result, "name")}: {String(result, "outcome")}");
+                lines.Add($"Build {String(result, "name")} (evaluation {evaluation}, build {Int(result, "buildId") ?? "none yet"}, {String(result, "status")}): {String(result, "outcome")}");
             }
 
             JsonElement comment = result.TryGetProperty("comment", out JsonElement nested) && nested.ValueKind == JsonValueKind.Object ? nested : result;
@@ -71,13 +71,15 @@ public static class ApprovalPreview
 
     /// <summary>
     /// What a real run did, by outcome, with the URL of what it touched: <c>created · https://…</c>, or
-    /// <c>unchanged</c> or <c>existing</c> when it found nothing to change, <c>requeued ×2</c> for builds.
+    /// <c>unchanged</c> or <c>existing</c> when it found nothing to change, <c>requeued ×2</c> for builds, and
+    /// <c>changed, reply created</c> for a status change that replied first.
     /// </summary>
     public static string Done(JsonElement envelope)
     {
         JsonElement[] results = [.. Results(envelope)];
         string outcomes = string.Join(", ", results
-            .Select(result => String(result, "outcome") ?? "done")
+            .Select(result => (String(result, "outcome") ?? "done")
+                + (result.TryGetProperty("comment", out JsonElement reply) && reply.ValueKind == JsonValueKind.Object && String(reply, "outcome") is { } replied ? $", reply {replied}" : string.Empty))
             .GroupBy(outcome => outcome, StringComparer.Ordinal)
             .Select(group => group.Count() == 1 ? group.Key : $"{group.Key} ×{group.Count()}"));
         string? url = results.Select(result => String(result, "url")).FirstOrDefault(link => link is not null);
@@ -99,12 +101,17 @@ public static class ApprovalPreview
 
     private static void AddComment(List<string> lines, JsonElement comment)
     {
+        if (String(comment, "outcome") == "duplicate")
+        {
+            lines.Add($"Comment: already posted as comment {Int(comment, "commentId")} in thread {Int(comment, "threadId")} (duplicate), so it is not posted again");
+        }
+
         if (comment.TryGetProperty("anchor", out JsonElement anchor) && anchor.ValueKind == JsonValueKind.Object)
         {
             lines.Add($"On: {String(anchor, "filePath")} lines {Int(anchor, "startLine")}–{Int(anchor, "endLine")} ({String(anchor, "side")} side)");
         }
 
-        AddList(lines, "Mentions", comment, "mentions", mention => String(mention, "input"));
+        AddList(lines, "Mentions", comment, "mentions", PersonName);
         if (comment.TryGetProperty("attachments", out JsonElement attachments) && attachments.ValueKind == JsonValueKind.Array)
         {
             foreach (JsonElement attachment in attachments.EnumerateArray())
@@ -128,6 +135,10 @@ public static class ApprovalPreview
     private static IEnumerable<string> CommentLines(string text) =>
         text.ReplaceLineEndings("\n").Split('\n').Where(line => !line.StartsWith("<!-- ado-write:", StringComparison.Ordinal));
 
+    /// <summary>Who is notified: the person's name and, in brackets, how the agent named them.</summary>
+    private static string? PersonName(JsonElement person) =>
+        String(person, "displayName") is { } name ? $"{name} ({String(person, "input")})" : $"{String(person, "input")} (identity {String(person, "id")}, name unknown)";
+
     private static void AddList(List<string> lines, string label, JsonElement element, string name, Func<JsonElement, string?> item)
     {
         if (element.TryGetProperty(name, out JsonElement values) && values.ValueKind == JsonValueKind.Array && values.GetArrayLength() > 0)
@@ -140,6 +151,12 @@ public static class ApprovalPreview
         envelope.TryGetProperty("results", out JsonElement results) && results.ValueKind == JsonValueKind.Array
             ? results.EnumerateArray()
             : [];
+
+    /// <summary>Where a new pull request goes, for the line next to the keys; null for other writes.</summary>
+    public static string? Destination(JsonElement envelope) =>
+        Results(envelope).FirstOrDefault(result => String(result, "title") is not null) is { ValueKind: JsonValueKind.Object } created
+            ? $"{String(created, "project")}/{String(created, "repository")}  {Branch(String(created, "sourceRefName"))} → {Branch(String(created, "targetRefName"))}"
+            : null;
 
     private static string? Branch(string? refName) => refName?.StartsWith("refs/heads/", StringComparison.Ordinal) == true ? refName["refs/heads/".Length..] : refName;
 

@@ -16,9 +16,14 @@ public static class ApprovalModule
 {
     public const string OpenKind = "approvalOpen";
 
-    public static CommandModule Definition { get; } = Create(PendingWrites.ForCurrentUser(), new SystemApprovalConsole(), new AdoWriteSessionFactory());
+    /// <summary>The window of the umbrella tool, which runs every write.</summary>
+    public static CommandModule Definition { get; } = For();
 
-    public static CommandModule Create(PendingWrites pending, IApprovalConsole console, IAdoWriteSessionFactory sessionFactory) => new(
+    /// <summary>The window of a tool that has the writes of <paramref name="resources"/> only, such as <c>pr</c>; every write without any.</summary>
+    public static CommandModule For(params string[] resources) =>
+        Create(PendingWrites.ForCurrentUser(), new SystemApprovalConsole(), new AdoWriteSessionFactory(), resources.Length == 0 ? null : resources.ToHashSet(StringComparer.Ordinal));
+
+    public static CommandModule Create(PendingWrites pending, IApprovalConsole console, IAdoWriteSessionFactory sessionFactory, IReadOnlySet<string>? resources = null) => new(
         "approval",
         "Approve a write an agent asked for, in a window only you type into.",
         (target, _, services) =>
@@ -39,7 +44,7 @@ public static class ApprovalModule
                     return ExitCodes.InvalidInputOrConfiguration;
                 }
 
-                var runner = new ApprovalRunner(services.ConfigurationStore, sessionFactory, services.CredentialVault, services.TokenOwners, services.TimeProvider);
+                var runner = new ApprovalRunner(services.ConfigurationStore, sessionFactory, services.CredentialVault, services.TokenOwners, services.TimeProvider, resources);
                 await new ApprovalPrompt(pending, runner, console).RunAsync(parseResult.GetRequiredValue(id), cancellationToken);
                 return ExitCodes.Success;
             });

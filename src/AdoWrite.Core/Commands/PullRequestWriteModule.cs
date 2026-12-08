@@ -185,7 +185,8 @@ public static class PullRequestWriteModule
                         new ThreadStatusChanger(session.PullRequests, session.People, organizationUrl)
                             .ChangeAsync(pullRequest.Id, threadId, resolve, reply, dryRun, requestToken),
                     dryRun,
-                    reply?.Body);
+                    reply?.Body,
+                    reply?.Attachments);
             },
             cancellationToken));
         return command;

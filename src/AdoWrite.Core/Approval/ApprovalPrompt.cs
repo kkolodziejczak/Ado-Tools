@@ -11,8 +11,14 @@ public interface IApprovalConsole
     /// <summary>Waits for the next key.</summary>
     ConsoleKeyInfo ReadKey();
 
-    /// <summary>Drops keys typed before the screen now shown, so a key meant for the last screen cannot decide this one.</summary>
-    void DiscardTypedKeys();
+    /// <summary>
+    /// Drops keys typed before the screen now shown, so a key meant for the last screen cannot decide this
+    /// one, and returns them.
+    /// </summary>
+    IReadOnlyList<ConsoleKey> DiscardTypedKeys();
+
+    /// <summary>Waits while the screen stays as drawn.</summary>
+    void Wait(TimeSpan duration);
 
     void Draw(IReadOnlyList<ScreenLine> lines);
 }
@@ -22,7 +28,11 @@ public interface IApprovalConsole
 /// Enter and a second dry run still matches the one they read. Any other key cancels. The write is
 /// deleted when the window closes, whatever happened, so it is never offered again.
 /// </summary>
-public sealed class ApprovalPrompt(PendingWrites pending, ApprovalRunner runner, IApprovalConsole console)
+/// <param name="enterDelaySeconds">
+/// How long the write is shown before Enter counts, so an Enter meant for another window, typed as this
+/// one opened, can't post a write nobody read.
+/// </param>
+public sealed class ApprovalPrompt(PendingWrites pending, ApprovalRunner runner, IApprovalConsole console, int enterDelaySeconds = 2)
 {
     public async Task RunAsync(string id, CancellationToken cancellationToken)
     {
@@ -40,7 +50,14 @@ public sealed class ApprovalPrompt(PendingWrites pending, ApprovalRunner runner,
         }
         finally
         {
-            pending.Delete(id);
+            try
+            {
+                pending.Delete(id);
+            }
+            catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+            {
+                // The claim stays, so no other window can take it, and the next save deletes it after a day.
+            }
         }
     }
 
@@ -51,8 +68,7 @@ public sealed class ApprovalPrompt(PendingWrites pending, ApprovalRunner runner,
         PromptStage stage = PromptStage.Ready;
         while (ApprovalPreview.Error(read) is null)
         {
-            Show(ApprovalScreen.Render(request, stage, read));
-            if (ReadFreshKey().Key != ConsoleKey.Enter)
+            if (ReadApproval(request, stage, read).Key != ConsoleKey.Enter)
             {
                 return;
             }
@@ -82,6 +98,25 @@ public sealed class ApprovalPrompt(PendingWrites pending, ApprovalRunner runner,
 
         Show(ApprovalScreen.Render(request, PromptStage.PreviewFailed, read, ApprovalPreview.Error(read)));
         ReadFreshKey();
+    }
+
+    /// <summary>
+    /// Shows the write, counts down before Enter counts, then reads the person's key. Any other key typed
+    /// while it loaded or counted down cancels, as it would have once Enter counted; an Enter typed then
+    /// is dropped.
+    /// </summary>
+    private ConsoleKeyInfo ReadApproval(ApprovalRequest request, PromptStage stage, JsonElement read)
+    {
+        for (int left = enterDelaySeconds; left > 0; left--)
+        {
+            Show(ApprovalScreen.Render(request, stage, read, enterIn: left));
+            console.Wait(TimeSpan.FromSeconds(1));
+        }
+
+        Show(ApprovalScreen.Render(request, stage, read));
+        return console.DiscardTypedKeys().Any(key => key != ConsoleKey.Enter)
+            ? new ConsoleKeyInfo('\0', ConsoleKey.Escape, shift: false, alt: false, control: false)
+            : console.ReadKey();
     }
 
     private ConsoleKeyInfo ReadFreshKey()

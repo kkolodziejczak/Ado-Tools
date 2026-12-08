@@ -9,13 +9,18 @@ public sealed class SystemApprovalConsole : IApprovalConsole
 
     public ConsoleKeyInfo ReadKey() => Console.ReadKey(intercept: true);
 
-    public void DiscardTypedKeys()
+    public IReadOnlyList<ConsoleKey> DiscardTypedKeys()
     {
+        var typed = new List<ConsoleKey>();
         while (Console.KeyAvailable)
         {
-            Console.ReadKey(intercept: true);
+            typed.Add(Console.ReadKey(intercept: true).Key);
         }
+
+        return typed;
     }
+
+    public void Wait(TimeSpan duration) => Thread.Sleep(duration);
 
     public void Draw(IReadOnlyList<ScreenLine> lines)
     {

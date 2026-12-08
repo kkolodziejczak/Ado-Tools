@@ -18,6 +18,9 @@ public sealed partial record CommentDraft(
     bool DryRun,
     IReadOnlyList<CommentAttachment> Attachments)
 {
+    /// <summary>For the approval window's post of a line comment: the iteration the person approved it on.</summary>
+    public int? ApprovedIterationId { get; init; }
+
     private const int MaxAgentLength = 64;
     private const int MaxMentions = 20;
 
