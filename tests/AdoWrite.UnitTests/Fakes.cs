@@ -3,6 +3,7 @@ using AdoRead.AzureDevOps;
 using AdoRead.Configuration;
 using AdoRead.Credentials;
 using AdoRead.Terminal;
+using AdoWrite.Approval;
 using AdoWrite.AzureDevOps;
 using Microsoft.TeamFoundation.Policy.WebApi;
 using Microsoft.TeamFoundation.SourceControl.WebApi;
@@ -592,4 +593,47 @@ internal sealed class ScriptedTerminalInput(string answer, params string[] lines
 
     public string ReadLine(string prompt) =>
         _lines.TryDequeue(out string? line) ? line : throw new InvalidOperationException($"Unexpected prompt: {prompt}");
+}
+
+/// <summary>A window that opens at once and, unless told otherwise, claims the write as a real one would.</summary>
+internal sealed class FakeApprovalWindow(PendingWrites pending) : IApprovalWindow
+{
+    public bool Opens { get; set; } = true;
+
+    public bool ClaimsOnOpen { get; set; } = true;
+
+    public List<string> Opened { get; } = [];
+
+    public List<ApprovalRequest?> Claimed { get; } = [];
+
+    public Action? AfterOpen { get; set; }
+
+    public bool Open(string id, CancellationToken cancellationToken)
+    {
+        Opened.Add(id);
+        try
+        {
+            return Claim(id);
+        }
+        finally
+        {
+            AfterOpen?.Invoke();
+        }
+    }
+
+    private bool Claim(string id)
+    {
+        if (!Opens)
+        {
+            pending.Withdraw(id);
+            return false;
+        }
+
+        if (ClaimsOnOpen)
+        {
+            Claimed.Add(pending.Claim(id));
+        }
+
+        return true;
+    }
 }

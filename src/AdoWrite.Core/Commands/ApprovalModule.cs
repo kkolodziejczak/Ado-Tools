@@ -44,7 +44,7 @@ public static class ApprovalModule
                     return ExitCodes.InvalidInputOrConfiguration;
                 }
 
-                var runner = new ApprovalRunner(services.ConfigurationStore, sessionFactory, services.CredentialVault, services.TokenOwners, services.TimeProvider, resources);
+                var runner = new ApprovalRunner(services.ConfigurationStore, sessionFactory, services.CredentialVault, services.TokenOwners, services.TimeProvider, resources, () => ApprovalRules.Parse(MachineApprovalSetting.Read()));
                 await new ApprovalPrompt(pending, runner, console).RunAsync(parseResult.GetRequiredValue(id), cancellationToken);
                 return ExitCodes.Success;
             });

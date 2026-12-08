@@ -12,23 +12,12 @@ namespace AdoWrite.Approval;
 /// </summary>
 public sealed record ApprovalRequest(string Id, string Kind, IReadOnlyList<string> Arguments, Uri Organization, DateTimeOffset RequestedAtUtc)
 {
-    /// <summary>The command each kind runs. Only these run: a request of any other kind is never shown or posted.</summary>
-    private static readonly Dictionary<string, string[]> Commands = new(StringComparer.Ordinal)
-    {
-        [CommentKinds.PullRequestComment] = ["pr", "comment"],
-        [CommentKinds.PullRequestReply] = ["pr", "reply"],
-        [CommentKinds.WorkItemComment] = ["work-item", "comment"],
-        [ThreadKinds.PullRequestResolve] = ["pr", "resolve"],
-        [ThreadKinds.PullRequestUnresolve] = ["pr", "unresolve"],
-        [ReviewKinds.PullRequestRequeue] = ["pr", "requeue"],
-        [ReviewKinds.PullRequestVote] = ["pr", "vote"],
-        [CreateKinds.PullRequestCreate] = ["pr", "create"],
-    };
+    /// <summary>Only the kinds of <see cref="ApprovalRules.Commands"/> run: a request of any other kind is never shown or posted.</summary>
+    public static bool IsKnownKind(string kind) => ApprovalRules.Commands.Values.Contains(kind);
 
-    public static bool IsKnownKind(string kind) => Commands.ContainsKey(kind);
-
+    /// <summary>The command this kind runs, such as <c>pr</c>, <c>comment</c>.</summary>
     [JsonIgnore]
-    public IReadOnlyList<string> Command => Commands[Kind];
+    public IReadOnlyList<string> Command => ApprovalRules.CommandOf(Kind).Split(' ');
 
     /// <summary>What the person approved, set by <see cref="Pinned"/>: the post checks it before it sends.</summary>
     [JsonIgnore]
