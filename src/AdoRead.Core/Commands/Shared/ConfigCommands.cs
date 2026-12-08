@@ -164,12 +164,15 @@ public static class ConfigCommands
             }
 
             AdoReadConfiguration current = await services.ConfigurationStore.LoadAsync(configPath, cancellationToken);
+            // A team belongs to its project, so another project drops the old project's team unless a team is given.
+            bool otherProject = project is not null
+                && !string.Equals(project.Value?.Trim(), current.DefaultProject, StringComparison.OrdinalIgnoreCase);
             AdoReadConfiguration changed = AdoReadConfiguration.Create(
                 current.OrganizationUrl,
                 checked((int)current.RequestTimeout.TotalSeconds),
                 current.MaxParallelProjects,
                 project is null ? current.DefaultProject : project.Value,
-                team is null ? current.DefaultTeam : team.Value);
+                team is not null ? team.Value : otherProject ? null : current.DefaultTeam);
             await services.ConfigurationStore.SaveAsync(configPath, changed, overwrite: true, cancellationToken);
             await WriteSuccessAsync(changed, compact, services, cancellationToken);
             return ExitCodes.Success;

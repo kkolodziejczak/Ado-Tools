@@ -147,6 +147,95 @@ public sealed class AuthLoginSetupTests
         Assert.Empty(_sessions.Tokens);
     }
 
+    [Fact]
+    public async Task ATeamLookupFailure_LeavesTheTeamUnsetAndSaysHowToSetOne()
+    {
+        _sessions.Projects = [Project("Alpha")];
+        _sessions.TeamFailure = new HttpRequestException("Teams unavailable.");
+
+        int exitCode = await Login(new ScriptedTerminalInput(isInputRedirected: false, answer: Token, "1", "1"), "--organization", OrganizationText);
+
+        Assert.Equal(ExitCodes.Success, exitCode);
+        AdoReadConfiguration saved = Assert.IsType<AdoReadConfiguration>(_store.Saved);
+        Assert.Equal("Alpha", saved.DefaultProject);
+        Assert.Null(saved.DefaultTeam);
+        Assert.Contains("config set --team", Result().GetProperty("notice").GetString(), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task AnUnansweredTeamQuestion_SaysHowToSetOne()
+    {
+        _sessions.Projects = [Project("Alpha")];
+        _sessions.Teams["Alpha"] = [Team("Core"), Team("Web")];
+
+        await Login(new ScriptedTerminalInput(isInputRedirected: false, answer: Token, "1", "1", ""), "--organization", OrganizationText);
+
+        Assert.Null(Assert.IsType<AdoReadConfiguration>(_store.Saved).DefaultTeam);
+        Assert.Contains("config set --team", Result().GetProperty("notice").GetString(), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task AConfigurationCreatedWhileLoggingIn_IsKeptAndTheResultSaysSo()
+    {
+        _store.SaveFailure = new ConfigurationException("configurationExists", "Configuration already exists. Use --force to replace it.");
+
+        int exitCode = await Login(new ScriptedTerminalInput(isInputRedirected: false, answer: Token, "1"), "--organization", OrganizationText);
+
+        Assert.Equal(ExitCodes.Success, exitCode);
+        Assert.Equal(Token, _vault.Read(CredentialAccount.For(Organization)));
+        JsonElement result = Result();
+        Assert.False(result.TryGetProperty("configurationCreated", out _));
+        string notice = result.GetProperty("notice").GetString()!;
+        Assert.Contains("kept", notice, StringComparison.Ordinal);
+        Assert.DoesNotContain("--force", notice, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task AConfigurationThatCanNotBeWritten_SaysTheTokenWasStored()
+    {
+        _store.SaveFailure = new ConfigurationException("configurationWriteFailed", "Disk full.");
+
+        int exitCode = await Login(new ScriptedTerminalInput(isInputRedirected: false, answer: Token, "1"), "--organization", OrganizationText);
+
+        Assert.Equal(ExitCodes.InvalidInputOrConfiguration, exitCode);
+        JsonElement error = Envelope().GetProperty("errors")[0];
+        Assert.Equal("configurationWriteFailed", error.GetProperty("code").GetString());
+        Assert.Contains("token was stored", error.GetProperty("message").GetString(), StringComparison.Ordinal);
+        Assert.Contains("Disk full.", error.GetProperty("message").GetString(), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task AnUnreadableConfiguration_IsLeftAloneAndTheResultSaysSo()
+    {
+        _store.LoadFailure = new ConfigurationException("invalidConfiguration", "The configuration file is not valid JSON.");
+
+        int exitCode = await Login(new ScriptedTerminalInput(isInputRedirected: false, answer: Token, "1"), "--organization", OrganizationText);
+
+        Assert.Equal(ExitCodes.Success, exitCode);
+        Assert.Null(_store.Saved);
+        Assert.Contains("not valid JSON", Result().GetProperty("notice").GetString(), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task LoggingInToAnotherOrganization_SaysWhichOneTheConfigurationStillUses()
+    {
+        _store.Existing = AdoReadConfiguration.Create(Organization);
+
+        await Login(new ScriptedTerminalInput(isInputRedirected: false, answer: Token, "1"), "--organization", "https://dev.azure.com/second");
+
+        Assert.Contains(Organization.ToString(), Result().GetProperty("notice").GetString(), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task ALongListIsChosenFromByNameOnly_SoANumericNameIsNotReadAsAPosition()
+    {
+        _sessions.Projects = [Project("2"), .. Enumerable.Range(0, 50).Select(index => Project($"Project {index:00}"))];
+
+        await Login(new ScriptedTerminalInput(isInputRedirected: false, answer: Token, "1", "2"), "--organization", OrganizationText);
+
+        Assert.Equal("2", Assert.IsType<AdoReadConfiguration>(_store.Saved).DefaultProject);
+    }
+
     private Task<int> Login(ScriptedTerminalInput terminal, params string[] options) =>
         new ToolComposition(
                 _store,
@@ -175,16 +264,25 @@ public sealed class AuthLoginSetupTests
 
         public AdoReadConfiguration? Saved { get; private set; }
 
+        public ConfigurationException? LoadFailure { get; set; }
+
+        public ConfigurationException? SaveFailure { get; set; }
+
         public string DefaultPath => "memory/config.json";
 
         public Task<AdoReadConfiguration> LoadAsync(string? overridePath, CancellationToken cancellationToken) =>
-            Existing is { } configuration
-                ? Task.FromResult(configuration)
-                : throw new ConfigurationException("configurationNotFound", "Configuration was not found.");
+            LoadFailure is { } failure ? throw failure
+            : Existing is { } configuration ? Task.FromResult(configuration)
+            : throw new ConfigurationException("configurationNotFound", "Configuration was not found.");
 
         public Task SaveAsync(string? overridePath, AdoReadConfiguration configuration, bool overwrite, CancellationToken cancellationToken)
         {
             Assert.False(overwrite);
+            if (SaveFailure is { } failure)
+            {
+                throw failure;
+            }
+
             Saved = configuration;
             return Task.CompletedTask;
         }
@@ -197,6 +295,8 @@ public sealed class AuthLoginSetupTests
         public Dictionary<string, IReadOnlyList<AdoTeam>> Teams { get; } = [];
 
         public ProjectCatalogException? ProjectFailure { get; set; }
+
+        public Exception? TeamFailure { get; set; }
 
         public List<string> Tokens { get; } = [];
 
@@ -224,6 +324,11 @@ public sealed class AuthLoginSetupTests
             public Task<IReadOnlyList<AdoTeam>> GetTeamsAsync(string project, bool mine, CancellationToken cancellationToken)
             {
                 Assert.True(mine);
+                if (factory.TeamFailure is { } failure)
+                {
+                    throw failure;
+                }
+
                 return Task.FromResult(factory.Teams.TryGetValue(project, out IReadOnlyList<AdoTeam>? teams) ? teams : []);
             }
 

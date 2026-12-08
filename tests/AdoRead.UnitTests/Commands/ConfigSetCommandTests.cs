@@ -18,18 +18,28 @@ public sealed class ConfigSetCommandTests
     {
         _store.Existing = AdoReadConfiguration.Create(Organization, 45, 2, "Old", "Core");
 
-        int exitCode = await Run("config", "set", "--project", "New");
+        int exitCode = await Run("config", "set", "--project", "old");
 
         Assert.Equal(ExitCodes.Success, exitCode);
         AdoReadConfiguration saved = Assert.IsType<AdoReadConfiguration>(_store.Saved);
         Assert.Equal(Organization, saved.OrganizationUrl);
         Assert.Equal(TimeSpan.FromSeconds(45), saved.RequestTimeout);
         Assert.Equal(2, saved.MaxParallelProjects);
-        Assert.Equal("New", saved.DefaultProject);
+        Assert.Equal("old", saved.DefaultProject);
         Assert.Equal("Core", saved.DefaultTeam);
         Assert.True(_store.Overwrote);
         JsonElement result = JsonDocument.Parse(_output.ToString()).RootElement.GetProperty("results")[0];
-        Assert.Equal("New", result.GetProperty("defaultProject").GetString());
+        Assert.Equal("old", result.GetProperty("defaultProject").GetString());
+    }
+
+    [Fact]
+    public async Task AnotherProject_ClearsTheTeamOfTheOldOne_UnlessATeamIsGiven()
+    {
+        _store.Existing = AdoReadConfiguration.Create(Organization, defaultProject: "Old", defaultTeam: "Core");
+
+        await Run("config", "set", "--project", "Other");
+
+        Assert.Null(Assert.IsType<AdoReadConfiguration>(_store.Saved).DefaultTeam);
     }
 
     [Fact]

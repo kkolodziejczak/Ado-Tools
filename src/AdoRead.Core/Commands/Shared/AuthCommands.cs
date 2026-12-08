@@ -122,56 +122,61 @@ public static class AuthCommands
                 cancellationToken);
         }
 
-        bool createsConfiguration = false;
+        LoginOrganization? target = null;
         return await RunAsync(
             "authLogin",
             async () =>
             {
-                (Uri organizationUrl, bool missing) = await ResolveLoginOrganizationAsync(organization, configPath, services, cancellationToken);
-                createsConfiguration = missing;
-                return organizationUrl;
+                target = await ResolveLoginOrganizationAsync(organization, configPath, services, cancellationToken);
+                return target.Url;
             },
             compact,
             services,
-            organizationUrl => LoginAsync(organizationUrl, createsConfiguration ? configPath : null, createsConfiguration, names, services, cancellationToken),
+            organizationUrl => LoginAsync(target!, configPath, names, services, cancellationToken),
             cancellationToken);
     }
 
     /// <summary>
-    /// The organization to log in to, and whether no configuration file exists yet, so login writes one.
-    /// Without --organization it is the configured one, or, with no file, the one the person types. A file
-    /// that can't be read is left alone: with --organization login goes on, without it login fails as before.
+    /// The organization to log in to, whether no configuration file exists yet, so login writes one, and
+    /// what the person should know about the file. Without --organization it is the configured one, or,
+    /// with no file, the one the person types. A file that can't be read is left alone: with
+    /// --organization login goes on and says so, without it login fails as before.
     /// </summary>
-    private static async Task<(Uri Organization, bool ConfigurationMissing)> ResolveLoginOrganizationAsync(
+    private static async Task<LoginOrganization> ResolveLoginOrganizationAsync(
         string? organization,
         string? configPath,
         CommandServices services,
         CancellationToken cancellationToken)
     {
         bool given = !string.IsNullOrWhiteSpace(organization);
-        bool missing;
+        AdoReadConfiguration? configuration = null;
+        string? unreadable = null;
         try
         {
-            AdoReadConfiguration configuration = await services.ConfigurationStore.LoadAsync(configPath, cancellationToken);
-            if (!given)
-            {
-                return (configuration.OrganizationUrl, false);
-            }
-
-            missing = false;
+            configuration = await services.ConfigurationStore.LoadAsync(configPath, cancellationToken);
         }
         catch (ConfigurationException exception) when (exception.Code == "configurationNotFound")
         {
-            missing = true;
         }
-        catch (ConfigurationException) when (given)
+        catch (ConfigurationException exception) when (given)
         {
-            missing = false;
+            unreadable = $"The configuration file can't be read, so it was left unchanged: {exception.Message}";
         }
 
-        string text = given ? organization! : services.TerminalInput.ReadLine("Organization URL (https://dev.azure.com/<name>): ");
-        return (OrganizationSelection.Parse(text), missing);
+        if (!given && configuration is not null)
+        {
+            return new LoginOrganization(configuration.OrganizationUrl, CreatesConfiguration: false, Notice: null);
+        }
+
+        Uri url = OrganizationSelection.Parse(given ? organization! : services.TerminalInput.ReadLine("Organization URL (https://dev.azure.com/<name>): "));
+        string? notice = configuration is not null && configuration.OrganizationUrl != url
+            ? $"The configuration still uses {configuration.OrganizationUrl}; other commands use it unless they get --organization."
+            : unreadable;
+        return new LoginOrganization(url, CreatesConfiguration: configuration is null && unreadable is null, notice);
     }
+
+    /// <param name="CreatesConfiguration">True when no configuration file exists, so login writes one.</param>
+    private sealed record LoginOrganization(Uri Url, bool CreatesConfiguration, string? Notice);
 
     private static async Task<int> RunAsync<TView>(
         string kind,
@@ -229,16 +234,16 @@ public static class AuthCommands
     }
 
     private static async Task<LoginView> LoginAsync(
-        Uri organizationUrl,
+        LoginOrganization target,
         string? configPath,
-        bool createsConfiguration,
         ToolCommandNames names,
         CommandServices services,
         CancellationToken cancellationToken)
     {
-        (LoginView view, string token) = await StoreTokenAsync(organizationUrl, names, services, cancellationToken);
-        return createsConfiguration
-            ? await WriteConfigurationAsync(view, organizationUrl, token, configPath, names, services, cancellationToken)
+        (LoginView view, string token) = await StoreTokenAsync(target.Url, names, services, cancellationToken);
+        view = view.WithNotice(target.Notice);
+        return target.CreatesConfiguration
+            ? await WriteConfigurationAsync(view, target.Url, token, configPath, names, services, cancellationToken)
             : view;
     }
 
@@ -308,25 +313,43 @@ public static class AuthCommands
         CommandServices services,
         CancellationToken cancellationToken)
     {
-        (string? project, string? team, string? problem) = await ChooseDefaultsAsync(organizationUrl, token, services, cancellationToken);
-        await services.ConfigurationStore.SaveAsync(
-            configPath,
-            AdoReadConfiguration.Create(organizationUrl, defaultProject: project, defaultTeam: team),
-            overwrite: false,
-            cancellationToken);
-        string? notice = project is null
-            ? $"No default project was set{(problem is null ? "" : $": {problem}")}. Set one with '{names.Invocation("config set --project <name>")}'."
-            : null;
-        return view with
+        Defaults defaults = await ChooseDefaultsAsync(organizationUrl, token, services, cancellationToken);
+        try
         {
-            ConfigurationCreated = true,
-            DefaultProject = project,
-            DefaultTeam = team,
-            Notice = string.Join(" ", new[] { view.Notice, notice }.OfType<string>()) is { Length: > 0 } joined ? joined : null
-        };
+            await services.ConfigurationStore.SaveAsync(
+                configPath,
+                AdoReadConfiguration.Create(organizationUrl, defaultProject: defaults.Project, defaultTeam: defaults.Team),
+                overwrite: false,
+                cancellationToken);
+        }
+        catch (ConfigurationException exception) when (exception.Code == "configurationExists")
+        {
+            return view.WithNotice("A configuration file was created while you logged in, so it was kept and nothing was written.");
+        }
+        catch (ConfigurationException exception)
+        {
+            throw new ConfigurationException(
+                exception.Code,
+                $"The token was stored and every Ado-Tools tool now uses it, but the configuration could not be written: {exception.Message}",
+                exception);
+        }
+
+        return (view with { ConfigurationCreated = true, DefaultProject = defaults.Project, DefaultTeam = defaults.Team })
+            .WithNotice(defaults.Project is null
+                ? $"No default project was set{Because(defaults.Problem)}. Set one with '{names.Invocation("config set --project <name>")}'."
+                : null)
+            .WithNotice(defaults.Project is not null && defaults.Team is null && defaults.TeamExpected
+                ? $"No default team was set{Because(defaults.Problem)}. Set one with '{names.Invocation("config set --team <name>")}'."
+                : null);
     }
 
-    private static async Task<(string? Project, string? Team, string? Problem)> ChooseDefaultsAsync(
+    private static string Because(string? problem) => problem is null ? "" : $": {problem}";
+
+    /// <param name="TeamExpected">True when the project has teams of yours, so a missing team is worth a notice.</param>
+    /// <param name="Problem">Why a default could not be offered.</param>
+    private sealed record Defaults(string? Project, string? Team, bool TeamExpected, string? Problem);
+
+    private static async Task<Defaults> ChooseDefaultsAsync(
         Uri organizationUrl,
         string token,
         CommandServices services,
@@ -340,13 +363,13 @@ public static class AuthCommands
         }
         catch (ProjectCatalogException exception)
         {
-            return (null, null, exception.Message);
+            return new Defaults(null, null, TeamExpected: false, exception.Message);
         }
 
         string? project = Choose("Default project for the sprint and wiki commands", [.. projects.Select(item => item.Name)], services);
         if (project is null)
         {
-            return (null, null, null);
+            return new Defaults(null, null, TeamExpected: false, Problem: null);
         }
 
         IReadOnlyList<AdoTeam> teams;
@@ -356,20 +379,21 @@ public static class AuthCommands
         }
         catch (Exception exception) when (AdoReadExceptionTranslator.IsServiceFailure(exception))
         {
-            return (project, null, null);
+            return new Defaults(project, null, TeamExpected: true, AdoReadExceptionTranslator.ProjectFailure(exception).Message);
         }
 
         string? team = teams.Count == 1
             ? teams[0].Name
             : Choose("Default team for the sprint commands", [.. teams.Select(item => item.Name)], services);
-        return (project, team, null);
+        return new Defaults(project, team, TeamExpected: teams.Count > 0, Problem: null);
     }
 
     private const int MostChoicesListed = 50;
 
     /// <summary>
-    /// One of <paramref name="choices"/>, by its number in the list or by name in any case; null for an
-    /// empty answer, one that names none, or when there is nothing to choose. A long list is not printed.
+    /// One of <paramref name="choices"/>, by its number in the printed list or by name in any case; null for
+    /// an empty answer, one that names none, or when there is nothing to choose. A long list is not printed,
+    /// so it is chosen from by name only.
     /// </summary>
     private static string? Choose(string title, IReadOnlyList<string> choices, CommandServices services)
     {
@@ -378,11 +402,12 @@ public static class AuthCommands
             return null;
         }
 
-        string prompt = choices.Count <= MostChoicesListed
+        bool listed = choices.Count <= MostChoicesListed;
+        string prompt = listed
             ? $"{title}:\n{string.Concat(choices.Select((choice, index) => $"  {index + 1} {choice}\n"))}Number or name (empty for none): "
             : $"{title}, by name (empty for none): ";
         string answer = services.TerminalInput.ReadLine(prompt).Trim();
-        return int.TryParse(answer, out int number) && number >= 1 && number <= choices.Count
+        return listed && int.TryParse(answer, out int number) && number >= 1 && number <= choices.Count
             ? choices[number - 1]
             : choices.FirstOrDefault(choice => string.Equals(choice, answer, StringComparison.OrdinalIgnoreCase));
     }
@@ -511,6 +536,10 @@ public static class AuthCommands
 
         [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
         public string? DefaultTeam { get; init; }
+
+        /// <summary>This view with <paramref name="notice"/> added after any notice it has.</summary>
+        public LoginView WithNotice(string? notice) =>
+            notice is null ? this : this with { Notice = Notice is null ? notice : $"{Notice} {notice}" };
     }
 
     private sealed record TokenRemovalView(
