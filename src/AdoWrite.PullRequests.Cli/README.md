@@ -1,6 +1,6 @@
 # ado-write-pr
 
-Lets an AI agent work on an Azure DevOps pull request on your behalf. It can open pull requests, post comments (general ones or ones attached to lines), reply in threads, resolve and reopen them, requeue build policies, and set your vote. With `--agent`, a comment ends with a visible footer naming the agent; without it, no footer is added. Retrying the same command never posts twice. Every write waits until you approve it in a console window of your own, so the agent can't post on its own. It never edits or deletes comments or completes pull requests.
+Lets an AI agent work on an Azure DevOps pull request on your behalf. It can open pull requests, post comments (general ones or ones attached to lines), reply in threads, resolve and reopen them, requeue build policies, and set your vote. With `--agent`, a comment or pull-request description ends with a visible footer naming the agent and you; without it, no footer is added. Retrying the same command never posts twice. By default every write waits until you approve it in a console window of its own, so the agent can't post on its own. It never edits or deletes comments or completes pull requests.
 
 Part of [Ado-Tools](https://github.com/kkolodziejczak/Ado-Tools), a set of Azure DevOps tools for agents. To also post on work items, use `ado-write`. To read pull requests, use [`ado-read-pr`](https://www.nuget.org/packages/ado-read-pr).
 
@@ -18,13 +18,13 @@ Needs .NET 10.
 ado-write-pr auth login
 ```
 
-The first `auth login` asks for your organization and a default project and writes the configuration. Every Ado-Tools read and write tool uses the same token from your operating system's credential vault, so a tool you install later needs no login of its own. For writing, that token also needs **Code (Read & write)**, plus **Identity (Read)** to mention people by mail address.
+The first `auth login` asks for your organization, saves your personal access token, offers a default project and team, and writes the configuration. Every Ado-Tools read and write tool uses the same token from your operating system's credential vault, so a tool you install later needs no login of its own (`ado-write-pr auth login` does not ask for a privacy level; if you also use a read tool, set one with that tool's `privacy set`). For writing, the token needs **Code (Read & write)**, plus **Identity (Read)** to mention people or add reviewers by mail address. Offering a default project at the first login also needs **Project and Team (Read)**; without it, login leaves the default unset and says so.
 
 ## Commands
 
 | Command | Does |
 | --- | --- |
-| `create --repository <name-or-id> --source <branch> --title <text> [--target] [--body] [--reviewer] [--work-item] [--draft]` | Opens a pull request, or returns the active one for the same branches |
+| `create --repository <name-or-id> [--project <name>] --source <branch> --title <text> [--target] [--body] [--agent] [--reviewer] [--work-item] [--draft]` | Opens a pull request, or returns the active one for the same branches |
 | `comment <id-or-url> --body <markdown> [--agent <name>] [--file <path> --line <n>]` | Opens a thread, attached to lines when `--file` is given |
 | `reply <id-or-url> --thread <id> --body <markdown> [--agent <name>]` | Replies in an existing thread |
 | `resolve <id-or-url> --thread <id> [--body <markdown>]` | Marks a thread resolved, after an optional reply |
@@ -34,7 +34,7 @@ The first `auth login` asks for your organization and a default project and writ
 | `approval open <id>` | The approval window of one write; each write opens its own, so you don't type it |
 | `config`, `auth` | Settings and the stored token |
 
-Every write command accepts `--dry-run`, which shows what would happen without changing anything. Comments also take `--mention`, `--attach` and `--key`.
+Every write command accepts `--dry-run`, which shows what would happen without changing anything. Comments also take `--body-file`, `--mention`, `--attach` and `--key`.
 
 ```powershell
 ado-write-pr create --project Payments --repository Payments.Api --source feature/retry --title "Retry failed payments once" --agent "Claude Opus 5.5" --compact
@@ -47,9 +47,9 @@ ado-write-pr vote 412 --vote approve --compact
 
 ## Approving writes
 
-By default every write opens a window of its own that shows its dry run: press Enter to post it, which counts two seconds after it appears, or any other key to cancel. The window is a console on Windows, Terminal on macOS, and on Linux a desktop terminal (`x-terminal-emulator`, `gnome-terminal`, `konsole`, `xfce4-terminal` or `xterm`). Where none can open, for example over SSH, the write is refused with `approvalWindowUnavailable`. `--dry-run` never waits. An agent that just runs commands can't approve: the window refuses input that isn't typed at its console.
+By default every write opens a window of its own showing its dry run: press Enter to post it (Enter counts after a two-second countdown), or any other key to cancel. The window is a console on Windows, Terminal on macOS, and on Linux a desktop terminal (`x-terminal-emulator`, `gnome-terminal`, `konsole`, `xfce4-terminal` or `xterm`). Where none can open, for example over SSH, the write is refused with `approvalWindowUnavailable`. `--dry-run` never waits. An agent running shell commands can't approve: the window refuses redirected input (`consoleRequired`).
 
-An administrator decides per command, for everyone on the machine, whether a write asks (the default), posts at once (`allow`) or is refused (`deny`), in the machine-level `ADO_WRITE_APPROVAL`. `off` allows every write.
+An administrator decides per command, for everyone on the machine, whether a write asks (the default), posts at once (`allow`) or is refused (`deny`), using the machine-level `ADO_WRITE_APPROVAL` variable on Windows or `/etc/ado-tools/approval` on Linux and macOS. `off` allows every write.
 
 ```powershell
 setx /M ADO_WRITE_APPROVAL "pr vote=allow;work-item comment=deny"     # Windows, in an elevated prompt
@@ -59,7 +59,7 @@ setx /M ADO_WRITE_APPROVAL "pr vote=allow;work-item comment=deny"     # Windows,
 sudo mkdir -p /etc/ado-tools && echo 'pr vote=allow;work-item comment=deny' | sudo tee /etc/ado-tools/approval     # Linux and macOS
 ```
 
-Only the machine-level value counts. Setting the variable for one shell or one user does nothing, and the file counts only while root owns it and its folder and the user can't write them, so an agent can't change the rules. A value that can't be read is ignored as a whole, and every write asks. [Details](https://github.com/kkolodziejczak/Ado-Tools/blob/master/docs/writing.md#approval-rules)
+Only the machine-level setting counts. Setting the variable for one shell or one user does nothing, and the file counts only while root owns it and its folder and the user can't write them, so an agent can't change the rules. A value that can't be read is ignored as a whole, and every write asks. [Details](https://github.com/kkolodziejczak/Ado-Tools/blob/master/docs/writing.md#approval-rules)
 
 ## Give it to your agent
 
@@ -73,5 +73,5 @@ Install steps and test prompts: [Agent skill and instructions](https://github.co
 ## Learn more
 
 - [Writing comments](https://github.com/kkolodziejczak/Ado-Tools/blob/master/docs/writing.md#writing-comments): line comments, mentions, attachments, and duplicate protection
-- [Requeueing builds and voting](https://github.com/kkolodziejczak/Ado-Tools/blob/master/docs/writing.md#requeueing-builds-and-voting)
+- [Creating pull requests](https://github.com/kkolodziejczak/Ado-Tools/blob/master/docs/writing.md#creating-pull-requests) · [Resolving and reopening threads](https://github.com/kkolodziejczak/Ado-Tools/blob/master/docs/writing.md#resolving-and-reopening-threads) · [Requeueing builds and voting](https://github.com/kkolodziejczak/Ado-Tools/blob/master/docs/writing.md#requeueing-builds-and-voting)
 - [Authentication](https://github.com/kkolodziejczak/Ado-Tools/blob/master/docs/getting-started.md#configure-authentication-and-the-organization) · [JSON contract and exit codes](https://github.com/kkolodziejczak/Ado-Tools/blob/master/docs/json-contract.md) · [All tools](https://github.com/kkolodziejczak/Ado-Tools#tools)

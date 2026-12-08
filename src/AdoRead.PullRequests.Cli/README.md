@@ -18,7 +18,7 @@ Needs .NET 10.
 ado-read-pr auth login
 ```
 
-`auth login` asks for your organization and a default project the first time, saves a personal access token in your operating system's credential vault and asks you to pick a privacy level. The token needs **Code (Read)**.
+The first time you run `auth login`, it asks for your organization, saves your personal access token in your operating system's credential vault, asks you to pick a privacy level, and offers a default project and team. The token needs **Code (Read)**, plus **Project and Team (Read)** for `list`, `project list`, `team list`, and cross-project fallback lookups.
 
 ### Privacy levels
 

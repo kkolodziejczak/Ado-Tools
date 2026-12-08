@@ -16,7 +16,7 @@ Needs .NET 10.
 ado-read auth login
 ```
 
-`auth login` asks for your organization and a default project the first time, saves a personal access token and asks you to pick a privacy level (`minimal`, `standard` or `full`), which decides how much content the commands return. Give the token only the read scopes for the commands you use: **Code**, **Work Items**, **Wiki**, **Build**, **Test Management** and **Project and Team** (all Read).
+The first time you run `auth login`, it asks for your organization, saves your personal access token, asks you to pick a privacy level (`minimal`, `standard` or `full`), and offers a default project and team. Give the token only the read scopes for the commands you use: **Code**, **Work Items**, **Wiki**, **Build**, **Test Management** and **Project and Team** (all Read).
 
 ### Privacy levels
 
@@ -51,7 +51,7 @@ ado-read pipeline run list --pr 412 --project Payments --compact
 ado-read sprint show --compact
 ```
 
-The single-feature tools have the same commands without the feature name (`ado-read-pr show 412`), so an agent or a team can install only what it needs. To post comments, requeue builds or vote, install [`ado-write`](https://www.nuget.org/packages/ado-write). It is a separate package, so installing a read tool never lets an agent post anything.
+The single-feature tools have the same commands without the feature name (`ado-read-pr show 412`), so an agent or a team can install only what it needs. To open pull requests, post comments, resolve threads, requeue builds or vote, install [`ado-write`](https://www.nuget.org/packages/ado-write). It is a separate package, so installing a read tool never lets an agent post anything.
 
 ## Give it to your agent
 

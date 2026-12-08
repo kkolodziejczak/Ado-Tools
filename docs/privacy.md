@@ -16,9 +16,9 @@ Every read command returns metadata, and returns content only as far as the orga
 | `comments` | Pull-request comment bodies and work-item comment text are withheld. Thread and comment ids, dates, and counts stay. |
 | `people` | Every person identifier is replaced with an alias. See "People aliases" below. |
 | `customFields` | Work-item custom fields are returned as an empty object. |
-| `images` | Work-item images are never downloaded, nothing is written to disk, and an `--download-images` directory is not created. The command still succeeds and reports `images` as withheld. |
-| `testMessages` | Test error messages, the messages of failed pipeline step issues, and the `sourcePath`, `lineNumber` and `code` of those issues are withheld. The fields are `null`. |
-| `stackTraces` | Test stack traces are withheld. The field is `null`. |
+| `images` | Work-item images are never downloaded, nothing is written to disk, and a `--download-images` directory is not created. The command still succeeds and reports `images` as withheld. |
+| `testMessages` | Test error messages (`errorMessage` and `errorMessageTruncated`) and each failed pipeline step's `issues` list are withheld (`null`). |
+| `stackTraces` | Test stack traces (`stackTrace` and `stackTraceTruncated`) are withheld (`null`). |
 | `logs` | Build log tails and the agent names of failed pipeline steps are withheld. Build logs are not downloaded at all when `logs` is not allowed. |
 
 Withheld fields are `null` or empty. The tool never inserts placeholder text.
@@ -59,7 +59,7 @@ Each read response that is not an error has a `privacy` section. It lists only t
 "privacy": { "level": "standard", "withheld": ["customFields", "images"], "aliased": ["people"], "restrictedByCall": false }
 ```
 
-Error envelopes have no `privacy` section. Refusals use scope `privacy`, exit code `2`, and these codes: `privacyPolicyRequired` (no policy yet), `privacyPolicyInvalid` (unreadable or unknown version), `interactiveTerminalRequired`, `confirmationFailed`, `invalidPrivacyLevel`, `invalidPrivacyCategory`, and `conflictingPrivacyOverrides`.
+Error envelopes have no `privacy` section. Privacy refusals exit with code `2`: `privacyPolicyRequired` (no policy yet), `privacyPolicyInvalid` (unreadable or unknown version), `interactiveTerminalRequired`, `confirmationFailed`, `invalidPrivacyLevel`, `invalidPrivacyCategory`, and `conflictingPrivacyOverrides`. Policy checks and per-call `--privacy`/`--withhold` errors use scope `privacy`; invalid level, category, or conflicting override arguments on `privacy set` use scope `command`.
 
 ## Storage
 
@@ -79,4 +79,4 @@ When `people` is not allowed, each person identifier becomes `person-` followed 
 
 ## First run
 
-`auth login` checks and stores the token first. If the organization has no policy, it then asks for a level: `1` minimal, `2` standard, or `3` full. An empty or invalid answer stores no policy. Content then stays withheld, and reads fail with `privacyPolicyRequired` until a person runs `privacy set` in an interactive terminal.
+In a read tool, `auth login` checks and stores the token first. If the organization has no policy, it then asks for a level: `1` minimal, `2` standard, or `3` full. An empty or invalid answer stores no policy. Content then stays withheld, and reads fail with `privacyPolicyRequired` until a person runs `privacy set` in an interactive terminal.
