@@ -14,7 +14,9 @@ namespace AdoRead.Commands.Shared;
 /// tools share the token. Login and status ask Azure DevOps whose token it is, so login stores only a
 /// token Azure DevOps accepts, and status finds one that has expired. Login in a read tool also asks a
 /// person for the privacy level when the organization has none yet; a write tool asks for none, because
-/// it returns no Azure DevOps content.
+/// it returns no Azure DevOps content. Without a configuration file, login is the whole setup: it takes
+/// the organization from --organization or asks for it, offers a default project and team, and writes the
+/// file once Azure DevOps accepted the token. It never changes an existing file.
 /// </summary>
 public static class AuthCommands
 {
@@ -71,8 +73,7 @@ public static class AuthCommands
         command.Options.Add(configOption);
         command.SetAction(async (parseResult, cancellationToken) => await RunAsync(
             "authStatus",
-            parseResult.GetValue(organizationOption),
-            parseResult.GetValue(configOption),
+            () => OrganizationSelection.ResolveAsync(parseResult.GetValue(organizationOption), parseResult.GetValue(configOption), services.ConfigurationStore, cancellationToken),
             parseResult.GetValue(services.CompactOption),
             services,
             organizationUrl => ReadTokenStateAsync(organizationUrl, names, services, cancellationToken),
@@ -89,8 +90,7 @@ public static class AuthCommands
         command.Options.Add(configOption);
         command.SetAction(async (parseResult, cancellationToken) => await RunAsync(
             "authLogout",
-            parseResult.GetValue(organizationOption),
-            parseResult.GetValue(configOption),
+            () => OrganizationSelection.ResolveAsync(parseResult.GetValue(organizationOption), parseResult.GetValue(configOption), services.ConfigurationStore, cancellationToken),
             parseResult.GetValue(services.CompactOption),
             services,
             organizationUrl => Task.FromResult(RemoveToken(organizationUrl, services)),
@@ -122,20 +122,60 @@ public static class AuthCommands
                 cancellationToken);
         }
 
+        bool createsConfiguration = false;
         return await RunAsync(
             "authLogin",
-            organization,
-            configPath,
+            async () =>
+            {
+                (Uri organizationUrl, bool missing) = await ResolveLoginOrganizationAsync(organization, configPath, services, cancellationToken);
+                createsConfiguration = missing;
+                return organizationUrl;
+            },
             compact,
             services,
-            organizationUrl => LoginAsync(organizationUrl, names, services, cancellationToken),
+            organizationUrl => LoginAsync(organizationUrl, createsConfiguration ? configPath : null, createsConfiguration, names, services, cancellationToken),
             cancellationToken);
+    }
+
+    /// <summary>
+    /// The organization to log in to, and whether no configuration file exists yet, so login writes one.
+    /// Without --organization it is the configured one, or, with no file, the one the person types. A file
+    /// that can't be read is left alone: with --organization login goes on, without it login fails as before.
+    /// </summary>
+    private static async Task<(Uri Organization, bool ConfigurationMissing)> ResolveLoginOrganizationAsync(
+        string? organization,
+        string? configPath,
+        CommandServices services,
+        CancellationToken cancellationToken)
+    {
+        bool given = !string.IsNullOrWhiteSpace(organization);
+        bool missing;
+        try
+        {
+            AdoReadConfiguration configuration = await services.ConfigurationStore.LoadAsync(configPath, cancellationToken);
+            if (!given)
+            {
+                return (configuration.OrganizationUrl, false);
+            }
+
+            missing = false;
+        }
+        catch (ConfigurationException exception) when (exception.Code == "configurationNotFound")
+        {
+            missing = true;
+        }
+        catch (ConfigurationException) when (given)
+        {
+            missing = false;
+        }
+
+        string text = given ? organization! : services.TerminalInput.ReadLine("Organization URL (https://dev.azure.com/<name>): ");
+        return (OrganizationSelection.Parse(text), missing);
     }
 
     private static async Task<int> RunAsync<TView>(
         string kind,
-        string? organization,
-        string? configPath,
+        Func<Task<Uri>> resolveOrganization,
         bool compact,
         CommandServices services,
         Func<Uri, Task<TView>> operation,
@@ -143,7 +183,7 @@ public static class AuthCommands
     {
         try
         {
-            Uri organizationUrl = await OrganizationSelection.ResolveAsync(organization, configPath, services.ConfigurationStore, cancellationToken);
+            Uri organizationUrl = await resolveOrganization();
             TView view = await operation(organizationUrl);
             var envelope = new SearchEnvelope<TView>(
                 "1.0",
@@ -190,6 +230,20 @@ public static class AuthCommands
 
     private static async Task<LoginView> LoginAsync(
         Uri organizationUrl,
+        string? configPath,
+        bool createsConfiguration,
+        ToolCommandNames names,
+        CommandServices services,
+        CancellationToken cancellationToken)
+    {
+        (LoginView view, string token) = await StoreTokenAsync(organizationUrl, names, services, cancellationToken);
+        return createsConfiguration
+            ? await WriteConfigurationAsync(view, organizationUrl, token, configPath, names, services, cancellationToken)
+            : view;
+    }
+
+    private static async Task<(LoginView View, string Token)> StoreTokenAsync(
+        Uri organizationUrl,
         ToolCommandNames names,
         CommandServices services,
         CancellationToken cancellationToken)
@@ -217,7 +271,7 @@ public static class AuthCommands
         bool? legacyWriteTokenRemoved = RemoveLegacyWriteToken(organizationUrl, services);
         if (services.ToolKind == ToolKind.Write)
         {
-            return new LoginView(services.CredentialVault.Kind, TokenStored: true, actingAs, PrivacyConfigured: null, Notice: null, replacedStoredToken, legacyWriteTokenRemoved);
+            return (new LoginView(services.CredentialVault.Kind, TokenStored: true, actingAs, PrivacyConfigured: null, Notice: null, replacedStoredToken, legacyWriteTokenRemoved), token);
         }
 
         bool privacyConfigured;
@@ -232,7 +286,7 @@ public static class AuthCommands
                 $"The token was stored and every Ado-Tools tool now uses it, but the privacy level could not be checked or saved. {exception.Message}");
         }
 
-        return new LoginView(
+        return (new LoginView(
             services.CredentialVault.Kind,
             TokenStored: true,
             actingAs,
@@ -241,7 +295,96 @@ public static class AuthCommands
                 ? null
                 : $"No privacy level was set, so content stays withheld until '{names.Invocation("privacy set <minimal|standard|full>")}' is run in an interactive terminal.",
             replacedStoredToken,
-            legacyWriteTokenRemoved);
+            legacyWriteTokenRemoved), token);
+    }
+
+    /// <summary>Offers a default project and team, then writes the configuration. Defaults that can't be listed are left unset, and the notice says how to set them.</summary>
+    private static async Task<LoginView> WriteConfigurationAsync(
+        LoginView view,
+        Uri organizationUrl,
+        string token,
+        string? configPath,
+        ToolCommandNames names,
+        CommandServices services,
+        CancellationToken cancellationToken)
+    {
+        (string? project, string? team, string? problem) = await ChooseDefaultsAsync(organizationUrl, token, services, cancellationToken);
+        await services.ConfigurationStore.SaveAsync(
+            configPath,
+            AdoReadConfiguration.Create(organizationUrl, defaultProject: project, defaultTeam: team),
+            overwrite: false,
+            cancellationToken);
+        string? notice = project is null
+            ? $"No default project was set{(problem is null ? "" : $": {problem}")}. Set one with '{names.Invocation("config set --project <name>")}'."
+            : null;
+        return view with
+        {
+            ConfigurationCreated = true,
+            DefaultProject = project,
+            DefaultTeam = team,
+            Notice = string.Join(" ", new[] { view.Notice, notice }.OfType<string>()) is { Length: > 0 } joined ? joined : null
+        };
+    }
+
+    private static async Task<(string? Project, string? Team, string? Problem)> ChooseDefaultsAsync(
+        Uri organizationUrl,
+        string token,
+        CommandServices services,
+        CancellationToken cancellationToken)
+    {
+        await using IAdoSession session = services.SessionFactory.Create(organizationUrl, token);
+        IReadOnlyList<AdoProject> projects;
+        try
+        {
+            projects = await session.Projects.GetAllAsync(cancellationToken);
+        }
+        catch (ProjectCatalogException exception)
+        {
+            return (null, null, exception.Message);
+        }
+
+        string? project = Choose("Default project for the sprint and wiki commands", [.. projects.Select(item => item.Name)], services);
+        if (project is null)
+        {
+            return (null, null, null);
+        }
+
+        IReadOnlyList<AdoTeam> teams;
+        try
+        {
+            teams = await session.Teams.GetTeamsAsync(project, mine: true, cancellationToken);
+        }
+        catch (Exception exception) when (AdoReadExceptionTranslator.IsServiceFailure(exception))
+        {
+            return (project, null, null);
+        }
+
+        string? team = teams.Count == 1
+            ? teams[0].Name
+            : Choose("Default team for the sprint commands", [.. teams.Select(item => item.Name)], services);
+        return (project, team, null);
+    }
+
+    private const int MostChoicesListed = 50;
+
+    /// <summary>
+    /// One of <paramref name="choices"/>, by its number in the list or by name in any case; null for an
+    /// empty answer, one that names none, or when there is nothing to choose. A long list is not printed.
+    /// </summary>
+    private static string? Choose(string title, IReadOnlyList<string> choices, CommandServices services)
+    {
+        if (choices.Count == 0)
+        {
+            return null;
+        }
+
+        string prompt = choices.Count <= MostChoicesListed
+            ? $"{title}:\n{string.Concat(choices.Select((choice, index) => $"  {index + 1} {choice}\n"))}Number or name (empty for none): "
+            : $"{title}, by name (empty for none): ";
+        string answer = services.TerminalInput.ReadLine(prompt).Trim();
+        return int.TryParse(answer, out int number) && number >= 1 && number <= choices.Count
+            ? choices[number - 1]
+            : choices.FirstOrDefault(choice => string.Equals(choice, answer, StringComparison.OrdinalIgnoreCase));
     }
 
     /// <summary>True when a token from the separate write account of earlier prereleases was removed, otherwise null.</summary>
@@ -357,7 +500,18 @@ public static class AuthCommands
         [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] bool? PrivacyConfigured,
         [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Notice,
         [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] bool? ReplacedStoredToken,
-        [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] bool? LegacyWriteTokenRemoved);
+        [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] bool? LegacyWriteTokenRemoved)
+    {
+        /// <summary>True when login wrote the configuration file, which it does only when there was none.</summary>
+        [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+        public bool? ConfigurationCreated { get; init; }
+
+        [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+        public string? DefaultProject { get; init; }
+
+        [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+        public string? DefaultTeam { get; init; }
+    }
 
     private sealed record TokenRemovalView(
         string Vault,

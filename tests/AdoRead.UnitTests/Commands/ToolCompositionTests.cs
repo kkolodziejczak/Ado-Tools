@@ -195,7 +195,7 @@ public sealed class ToolCompositionTests
 
         string message = FirstError(writer.ToString()).GetProperty("message").GetString()!;
         Assert.Contains("Run 'ado-read-sprint project list'", message, StringComparison.Ordinal);
-        Assert.Contains("'ado-read-sprint config init --project <name> --force'", message, StringComparison.Ordinal);
+        Assert.Contains("'ado-read-sprint config set --project <name>'", message, StringComparison.Ordinal);
     }
 
     [Fact]
@@ -209,7 +209,7 @@ public sealed class ToolCompositionTests
 
         string message = FirstError(writer.ToString()).GetProperty("message").GetString()!;
         Assert.Contains("Run 'ado-read project list'", message, StringComparison.Ordinal);
-        Assert.Contains("'ado-read config init --project <name> --force'", message, StringComparison.Ordinal);
+        Assert.Contains("'ado-read config set --project <name>'", message, StringComparison.Ordinal);
     }
 
     [Fact]

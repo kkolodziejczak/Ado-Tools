@@ -14,6 +14,7 @@ public static class ConfigCommands
         var configCommand = new Command("config", "Manage non-secret configuration.");
         configCommand.Subcommands.Add(CreateInitCommand(names, services));
         configCommand.Subcommands.Add(CreateShowCommand(services));
+        configCommand.Subcommands.Add(CreateSetCommand(names, services));
         target.Subcommands.Add(configCommand);
         return new Dictionary<Command, string> { [configCommand] = "configuration" };
     }
@@ -117,6 +118,67 @@ public static class ConfigCommands
             services,
             cancellationToken));
         return command;
+    }
+
+    private static Command CreateSetCommand(ToolCommandNames names, CommandServices services)
+    {
+        var configOption = CreateConfigOption();
+        var projectOption = new Option<string?>("--project")
+        {
+            Description = $"Default project for the sprint and wiki commands; empty clears it. Discover one with '{names.Invocation("project list")}'."
+        };
+        var teamOption = new Option<string?>("--team")
+        {
+            Description = $"Default team for the sprint commands; empty clears it. Discover one with '{names.Invocation("team list")}'."
+        };
+        var command = new Command("set", "Change the default project or team, and keep the rest of the configuration.");
+        command.Options.Add(configOption);
+        command.Options.Add(projectOption);
+        command.Options.Add(teamOption);
+        command.SetAction(async (parseResult, cancellationToken) => await SetAsync(
+            parseResult.GetValue(configOption),
+            parseResult.GetResult(projectOption) is null ? null : new Setting(parseResult.GetValue(projectOption)),
+            parseResult.GetResult(teamOption) is null ? null : new Setting(parseResult.GetValue(teamOption)),
+            parseResult.GetValue(services.CompactOption),
+            services,
+            cancellationToken));
+        return command;
+    }
+
+    /// <summary>A value given on the command line; an empty one clears the setting.</summary>
+    private sealed record Setting(string? Value);
+
+    private static async Task<int> SetAsync(
+        string? configPath,
+        Setting? project,
+        Setting? team,
+        bool compact,
+        CommandServices services,
+        CancellationToken cancellationToken)
+    {
+        try
+        {
+            if (project is null && team is null)
+            {
+                throw new ConfigurationException("nothingToSet", "Name what to change: --project, --team or both.");
+            }
+
+            AdoReadConfiguration current = await services.ConfigurationStore.LoadAsync(configPath, cancellationToken);
+            AdoReadConfiguration changed = AdoReadConfiguration.Create(
+                current.OrganizationUrl,
+                checked((int)current.RequestTimeout.TotalSeconds),
+                current.MaxParallelProjects,
+                project is null ? current.DefaultProject : project.Value,
+                team is null ? current.DefaultTeam : team.Value);
+            await services.ConfigurationStore.SaveAsync(configPath, changed, overwrite: true, cancellationToken);
+            await WriteSuccessAsync(changed, compact, services, cancellationToken);
+            return ExitCodes.Success;
+        }
+        catch (ConfigurationException exception)
+        {
+            await WriteErrorAsync(SearchError.FromException(exception), compact, services, cancellationToken);
+            return ExitCodes.InvalidInputOrConfiguration;
+        }
     }
 
     private static async Task<int> ShowAsync(

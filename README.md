@@ -36,8 +36,7 @@ You need .NET 10 and an Azure DevOps Services organization.
 
 ```powershell
 dotnet tool install --global ado-read --prerelease
-ado-read config init --organization https://dev.azure.com/<your-org>
-ado-read auth login          # paste a personal access token; it goes to the OS vault
+ado-read auth login          # asks for your organization, a token (kept in the OS vault), a privacy level and a default project
 ado-read pr list --author me
 ```
 
@@ -67,7 +66,7 @@ Install the umbrella tool for everything, or only the slice you need. Each packa
 | [`ado-write-pr`](https://www.nuget.org/packages/ado-write-pr) | Create pull requests, comment, reply, resolve threads, requeue builds, vote | [![ado-write-pr downloads](https://img.shields.io/nuget/dt/ado-write-pr?label=)](https://www.nuget.org/packages/ado-write-pr) |
 | [`ado-write-work-item`](https://www.nuget.org/packages/ado-write-work-item) | Comment on work items | [![ado-write-work-item downloads](https://img.shields.io/nuget/dt/ado-write-work-item?label=)](https://www.nuget.org/packages/ado-write-work-item) |
 
-Commands follow one pattern, `<resource> <verb> [<id-or-url>]`, and accept an ID or a browser URL. Set a default project once with `config init --project` and you rarely need to name it. In a slice tool the resource moves into the name: `ado-read pr show 412` is `ado-read-pr show 412`.
+Commands follow one pattern, `<resource> <verb> [<id-or-url>]`, and accept an ID or a browser URL. Pick a default project when you log in, or later with `config set --project`, and you rarely need to name it. In a slice tool the resource moves into the name: `ado-read pr show 412` is `ado-read-pr show 412`.
 
 ## Documentation
 

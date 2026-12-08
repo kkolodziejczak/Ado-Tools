@@ -13,11 +13,10 @@ Needs .NET 10.
 ## Set up
 
 ```powershell
-ado-read config init --organization https://dev.azure.com/example
 ado-read auth login
 ```
 
-`auth login` saves a personal access token and asks you to pick a privacy level (`minimal`, `standard` or `full`), which decides how much content the commands return. Give the token only the read scopes for the commands you use: **Code**, **Work Items**, **Wiki**, **Build**, **Test Management** and **Project and Team** (all Read).
+`auth login` asks for your organization and a default project the first time, saves a personal access token and asks you to pick a privacy level (`minimal`, `standard` or `full`), which decides how much content the commands return. Give the token only the read scopes for the commands you use: **Code**, **Work Items**, **Wiki**, **Build**, **Test Management** and **Project and Team** (all Read).
 
 ### Privacy levels
 

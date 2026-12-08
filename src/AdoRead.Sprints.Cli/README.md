@@ -14,14 +14,14 @@ Needs .NET 10.
 
 ## Set up
 
-Sprints belong to a team, so set the project and the team once:
+Sprints belong to a team. The first `auth login` offers a default project and team:
 
 ```powershell
-ado-read-sprint config init --organization https://dev.azure.com/example --project Payments --team "Payments Team"
 ado-read-sprint auth login
+ado-read-sprint config set --project Payments --team "Payments Team"     # to change them later
 ```
 
-`auth login` saves a personal access token in your operating system's credential vault and asks you to pick a privacy level. The token needs **Work Items (Read)**, plus **Project and Team (Read)** for `project list` and `team list`. If you don't know the names, run `project list`, then `teams --project <name>`.
+`auth login` asks for your organization and a default project the first time, saves a personal access token in your operating system's credential vault and asks you to pick a privacy level. The token needs **Work Items (Read)**, plus **Project and Team (Read)** for `project list` and `team list`. If you don't know the names, run `project list`, then `team list --project <name>`.
 
 ### Privacy levels
 

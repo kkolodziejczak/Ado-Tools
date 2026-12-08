@@ -82,14 +82,14 @@ internal sealed class ReadCommandContext(CommandServices services, ToolCommandNa
             value ?? configuration.DefaultProject,
             "projectRequired",
             $"No project given and none configured. Run '{names.Invocation("project list")}' to list them, then pass "
-            + $"--project or store one with '{names.Invocation("config init --project <name> --force")}'.");
+            + $"--project or store one with '{names.Invocation("config set --project <name>")}'.");
 
     public string RequireTeam(string? value, AdoReadConfiguration configuration) =>
         Require(
             value ?? configuration.DefaultTeam,
             "teamRequired",
             $"No team given and none configured. Run '{names.Invocation("team list")}' to list them, then pass "
-            + $"--team or store one with '{names.Invocation("config init --team <name> --force")}'.");
+            + $"--team or store one with '{names.Invocation("config set --team <name>")}'.");
 
     private static string Require(string? value, string code, string message) =>
         string.IsNullOrWhiteSpace(value) ? throw new ConfigurationException(code, message) : value.Trim();
