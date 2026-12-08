@@ -4,7 +4,7 @@ using System.Runtime.InteropServices;
 namespace AdoWrite.Approval;
 
 /// <summary>
-/// The machine-wide switch that turns approval off. Only an administrator can change it: on Windows
+/// Where this machine's approval rules (<see cref="ApprovalRules"/>) are kept. Only an administrator can change them: on Windows
 /// the machine-level environment variable, read from the machine scope so a value set for one process
 /// or for the user is ignored; elsewhere a file under /etc, which counts only while it and its folder
 /// belong to root and the user running the tool can't write either.
@@ -13,8 +13,6 @@ public static partial class MachineApprovalSetting
 {
     public const string VariableName = "ADO_WRITE_APPROVAL";
     public const string UnixFilePath = "/etc/ado-tools/approval";
-
-    public static bool IsOff(string? value) => string.Equals(value?.Trim(), "off", StringComparison.OrdinalIgnoreCase);
 
     public static string? Read() =>
         OperatingSystem.IsWindows()

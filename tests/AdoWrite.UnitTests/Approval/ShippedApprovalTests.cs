@@ -10,20 +10,20 @@ namespace AdoWrite.UnitTests.Approval;
 public sealed class ShippedApprovalCollection;
 
 /// <summary>
-/// The write modules the tools ship, not ones a test builds: unless this machine turned approval off,
-/// every write waits for a window. The test pretends an SSH session, where none can open, so the write
+/// The write modules the tools ship, not ones a test builds: unless this machine's rules allow or deny
+/// the command, every write waits for a window. The test pretends an SSH session, where none can open, so the write
 /// must be refused rather than posted.
 /// </summary>
 [Collection(nameof(ShippedApprovalTests))]
 public sealed class ShippedApprovalTests
 {
     [Theory]
-    [InlineData("pr", "comment", "42", "--body", "Shipped")]
-    [InlineData("pr", "vote", "42", "--vote", "approve")]
-    [InlineData("work-item", "comment", "7", "--body", "Shipped")]
-    public async Task ShippedWriteCommands_WaitForTheirWindow_UnlessThisMachineTurnedApprovalOff(params string[] args)
+    [InlineData("pullRequestComment", "pr", "comment", "42", "--body", "Shipped")]
+    [InlineData("pullRequestVote", "pr", "vote", "42", "--vote", "approve")]
+    [InlineData("workItemComment", "work-item", "comment", "7", "--body", "Shipped")]
+    public async Task ShippedWriteCommands_WaitForTheirWindow_UnlessThisMachinesRuleSaysOtherwise(string kind, params string[] args)
     {
-        if (MachineApprovalSetting.IsOff(MachineApprovalSetting.Read()))
+        if (ApprovalRules.Parse(MachineApprovalSetting.Read()).For(kind) != WriteRule.Ask)
         {
             return;
         }

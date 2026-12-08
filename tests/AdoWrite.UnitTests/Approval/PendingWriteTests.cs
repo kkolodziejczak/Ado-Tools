@@ -542,15 +542,6 @@ public sealed class PendingWriteTests : IDisposable
         Assert.Empty(Directory.GetDirectories(_pending.Directory));
     }
 
-    [Theory]
-    [InlineData("off", true)]
-    [InlineData(" OFF ", true)]
-    [InlineData("on", false)]
-    [InlineData("", false)]
-    [InlineData(null, false)]
-    public void MachineSetting_OnlyOffTurnsApprovalOff(string? value, bool off) =>
-        Assert.Equal(off, MachineApprovalSetting.IsOff(value));
-
     [Fact]
     public void MachineSetting_TheUnixFileCountsOnlyWhenOnlyAnAdministratorCanChangeItAndItsFolder()
     {
@@ -621,48 +612,5 @@ public sealed class PendingWriteTests : IDisposable
 
         public Task SaveAsync(string? overridePath, AdoReadConfiguration configuration, bool overwrite, CancellationToken cancellationToken) =>
             throw new NotSupportedException();
-    }
-
-    /// <summary>A window that opens at once and, unless told otherwise, claims the write as a real one would.</summary>
-    private sealed class FakeApprovalWindow(PendingWrites pending) : IApprovalWindow
-    {
-        public bool Opens { get; set; } = true;
-
-        public bool ClaimsOnOpen { get; set; } = true;
-
-        public List<string> Opened { get; } = [];
-
-        public List<ApprovalRequest?> Claimed { get; } = [];
-
-        public Action? AfterOpen { get; set; }
-
-        public bool Open(string id, CancellationToken cancellationToken)
-        {
-            Opened.Add(id);
-            try
-            {
-                return Claim(id);
-            }
-            finally
-            {
-                AfterOpen?.Invoke();
-            }
-        }
-
-        private bool Claim(string id)
-        {
-            if (!Opens)
-            {
-                pending.Withdraw(id);
-                return false;
-            }
-
-            if (ClaimsOnOpen)
-            {
-                Claimed.Add(pending.Claim(id));
-            }
-
-            return true;
-        }
     }
 }
