@@ -27,7 +27,7 @@ public sealed class SdkTokenOwnerLookup : ITokenOwnerLookup
     {
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
         timeout.CancelAfter(Timeout);
-        using var connection = new VssConnection(organizationUrl, new VssBasicCredential(string.Empty, pat));
+        using VssConnection connection = ReadOnlyHttp.Connect(organizationUrl, pat);
         try
         {
             await connection.ConnectAsync(timeout.Token);
