@@ -226,6 +226,23 @@ public sealed class ApprovalRulesTests : IDisposable
         Assert.Null(_factory.Pat);
     }
 
+    [Theory]
+    [InlineData("pr resolve=allow;pr reply=deny", "'pr reply' writes")]
+    [InlineData("pr resolve=deny", "'pr resolve' writes")]
+    public async Task ADenialNamesTheRuleThatDeniedIt(string rules, string named)
+    {
+        int exitCode = await Run(rules, "pr", "resolve", "42", "--thread", "7", "--body", "Done");
+        await Run("", "pr", "resolve", "42", "--thread", "7", "--body", "Saved");
+        ApprovalRequest request = Assert.IsType<ApprovalRequest>(_window.Claimed.Single());
+
+        JsonElement windowResult = await new ApprovalRunner(new FixedConfigurationStore(), _factory, _vault, new FakeTokenOwners(), TimeProvider.System, rules: () => ApprovalRules.Parse(rules))
+            .RunAsync(request, preview: false, CancellationToken.None);
+
+        Assert.Equal(ExitCodes.Error, exitCode);
+        Assert.Contains(named, JsonDocument.Parse(_output.ToString().Split('\n')[0]).RootElement.GetProperty("errors")[0].GetProperty("message").GetString());
+        Assert.Contains(named, windowResult.GetProperty("errors")[0].GetProperty("message").GetString());
+    }
+
     [Fact]
     public async Task AWindowReadsTheRulesAgainBeforeEachRun_SoADenyWhileItIsOpenStopsThePost()
     {

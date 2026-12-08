@@ -87,6 +87,10 @@ public static class ApprovalPreview
     }
 
     /// <summary>The first error of a run that did not fully succeed, as <c>code: message</c>.</summary>
+    /// <summary>True when the window refused the write itself, before any request, so nothing reached Azure DevOps.</summary>
+    public static bool RefusedBeforeSending(JsonElement envelope) =>
+        envelope.TryGetProperty("refusedBeforeSending", out JsonElement refused) && refused.ValueKind == JsonValueKind.True;
+
     public static string? Error(JsonElement envelope)
     {
         if (String(envelope, "status") == "success")

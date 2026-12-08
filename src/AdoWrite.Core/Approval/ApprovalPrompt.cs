@@ -89,9 +89,9 @@ public sealed class ApprovalPrompt(PendingWrites pending, ApprovalRunner runner,
             }
 
             JsonElement result = await RunAsync(approved, preview: false, cancellationToken);
-            Show(ApprovalPreview.Error(result) is { } error
-                ? ApprovalScreen.Render(request, PromptStage.NotPosted, read, error)
-                : ApprovalScreen.Render(request, PromptStage.Posted, read, ApprovalPreview.Done(result)));
+            Show(ApprovalPreview.Error(result) is not { } error
+                ? ApprovalScreen.Render(request, PromptStage.Posted, read, ApprovalPreview.Done(result))
+                : ApprovalScreen.Render(request, ApprovalPreview.RefusedBeforeSending(result) ? PromptStage.Refused : PromptStage.NotPosted, read, error));
             ReadFreshKey();
             return;
         }
