@@ -138,7 +138,7 @@ public sealed class AuthLoginSetupTests
         _store.Existing = AdoReadConfiguration.Create(Organization, defaultProject: "Kept");
         var terminal = new ScriptedTerminalInput(isInputRedirected: false, answer: Token, "1");
 
-        int exitCode = await Login(terminal, "--organization", "https://dev.azure.com/other");
+        int exitCode = await Login(terminal, "--organization", "https://dev.azure.com/second");
 
         Assert.Equal(ExitCodes.Success, exitCode);
         Assert.Null(_store.Saved);
