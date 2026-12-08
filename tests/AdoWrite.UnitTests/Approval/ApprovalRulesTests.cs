@@ -89,6 +89,9 @@ public sealed class ApprovalRulesTests : IDisposable
     [InlineData("pr vote", "pr vote")]
     [InlineData("pr vote=allow;pr vote=deny", "pr vote")]
     [InlineData("off;pr comment=ask", "off")]
+    [InlineData("default=allow;default=ask", "default")]
+    [InlineData("pr vote=allow=deny", "pr vote=allow=deny")]
+    [InlineData("=allow", "=allow")]
     public void UnreadableRules_AreIgnoredAsAWhole_SoEveryWriteAsks(string value, string named)
     {
         ApprovalRules rules = ApprovalRules.Parse(value);
