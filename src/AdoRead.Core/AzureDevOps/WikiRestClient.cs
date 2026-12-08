@@ -37,7 +37,7 @@ public sealed class WikiRestClient : IWikiPageCatalogClient, IWikiSearchClient, 
 
     private static HttpClient CreateAuthenticatedClient(Uri organizationUrl, string pat, HttpMessageHandler handler)
     {
-        var client = new HttpClient(handler, disposeHandler: true) { BaseAddress = organizationUrl };
+        HttpClient client = ReadOnlyHttp.Client(organizationUrl, handler);
         client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Basic", Convert.ToBase64String(Encoding.UTF8.GetBytes($":{pat}")));
         return client;
     }

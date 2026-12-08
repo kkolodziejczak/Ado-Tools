@@ -48,7 +48,7 @@ public sealed class AdoSessionFactory : IAdoSessionFactory
         ArgumentNullException.ThrowIfNull(organizationUrl);
         ArgumentException.ThrowIfNullOrWhiteSpace(pat);
 
-        var connection = new VssConnection(organizationUrl, new VssBasicCredential(string.Empty, pat));
+        VssConnection connection = ReadOnlyHttp.Connect(organizationUrl, pat);
         try
         {
             return new AdoSession(connection, organizationUrl, pat);
