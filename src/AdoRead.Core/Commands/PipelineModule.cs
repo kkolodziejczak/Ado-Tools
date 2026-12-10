@@ -92,12 +92,19 @@ public static class PipelineModule
         };
         Option<string?> project = ReadCommandContext.CreateProjectOption();
         Option<int?> logLines = CreateLogLinesOption();
+        var step = new Option<string?>("--step")
+        {
+            Description = "Return the log tail of the steps with this name, ignoring case, even when they succeeded."
+        };
         Option<string?> config = ReadCommandContext.CreateConfigOption();
         var privacyOptions = new PrivacyRequestOptions();
-        var command = new Command("show", "Diagnose one pipeline run: failed steps, failed tests, messages and log tails.");
+        var command = new Command(
+            "show",
+            "Diagnose one pipeline run: the timing of every step and test run, failed steps, failed tests, messages and log tails.");
         command.Arguments.Add(reference);
         command.Options.Add(project);
         command.Options.Add(logLines);
+        command.Options.Add(step);
         command.Options.Add(config);
         privacyOptions.AddTo(command);
         command.SetAction((parseResult, cancellationToken) => RunBuildAsync(
@@ -106,6 +113,7 @@ public static class PipelineModule
             parseResult.GetValue(reference),
             parseResult.GetValue(project),
             parseResult.GetValue(logLines),
+            parseResult.GetValue(step),
             parseResult.GetValue(config),
             parseResult.GetValue(services.CompactOption),
             privacyOptions.Read(parseResult),
@@ -129,6 +137,14 @@ public static class PipelineModule
         {
             Description = $"Maximum number of test results. Default {DefaultTop}, maximum {MaxTop}."
         };
+        var testRun = new Option<int?>("--test-run")
+        {
+            Description = "Only the results of this test run of the build (an id from testRuns of pipeline run show)."
+        };
+        var skip = new Option<int?>("--skip")
+        {
+            Description = "Results of the test run to skip before the first one returned, to page past --top. Needs --test-run."
+        };
         Option<string?> config = ReadCommandContext.CreateConfigOption();
         var privacyOptions = new PrivacyRequestOptions();
         var command = new Command("list", "List the test results of a build, with their messages and stack traces.");
@@ -136,6 +152,8 @@ public static class PipelineModule
         command.Options.Add(project);
         command.Options.Add(outcome);
         command.Options.Add(top);
+        command.Options.Add(testRun);
+        command.Options.Add(skip);
         command.Options.Add(config);
         privacyOptions.AddTo(command);
         command.SetAction((parseResult, cancellationToken) => RunTestsAsync(
@@ -145,6 +163,7 @@ public static class PipelineModule
             parseResult.GetValue(project),
             parseResult.GetValue(outcome),
             parseResult.GetValue(top),
+            new TestPage(parseResult.GetValue(testRun), parseResult.GetValue(skip)),
             parseResult.GetValue(config),
             parseResult.GetValue(services.CompactOption),
             privacyOptions.Read(parseResult),
@@ -154,7 +173,7 @@ public static class PipelineModule
 
     private static Option<int?> CreateLogLinesOption() => new("--log-lines")
     {
-        Description = $"Last log lines to return per failed task. Default {DefaultLogLines}, range 1 to {MaxLogLines}."
+        Description = $"Last log lines to return per failed task, or per step named by --step. Default {DefaultLogLines}, range 1 to {MaxLogLines}."
     };
 
     private static async Task<int> RunPullRequestAsync(
@@ -214,6 +233,7 @@ public static class PipelineModule
         string? value,
         string? projectOption,
         int? logLines,
+        string? step,
         string? configPath,
         bool compact,
         PrivacyRequest privacy,
@@ -236,6 +256,12 @@ public static class PipelineModule
             return await WriteErrorAsync(services, PipelineKinds.Run, "invalidLogLines", LogLinesMessage, compact, cancellationToken);
         }
 
+        string? stepName = step?.Trim();
+        if (stepName is "")
+        {
+            return await WriteErrorAsync(services, PipelineKinds.Run, "invalidStep", "The step name must not be blank.", compact, cancellationToken);
+        }
+
         if (ProjectConflict(reference, projectOption))
         {
             return await WriteErrorAsync(services, PipelineKinds.Run, "projectMismatch", ProjectConflictMessage, compact, cancellationToken);
@@ -248,7 +274,7 @@ public static class PipelineModule
             PipelineKinds.Run,
             request,
             (scope, token) => scope.Reader.ReadBuildAsync(
-                new PipelineRunQuery(reference.Id, scope.OrganizationUrl, scope.Project, logLines ?? DefaultLogLines),
+                new PipelineRunQuery(reference.Id, scope.OrganizationUrl, scope.Project, logLines ?? DefaultLogLines, stepName),
                 token),
             cancellationToken);
     }
@@ -260,6 +286,7 @@ public static class PipelineModule
         string? projectOption,
         string? outcome,
         int? top,
+        TestPage page,
         string? configPath,
         bool compact,
         PrivacyRequest privacy,
@@ -294,6 +321,11 @@ public static class PipelineModule
                 cancellationToken);
         }
 
+        if (page.Problem() is { } problem)
+        {
+            return await WriteErrorAsync(services, PipelineKinds.Tests, problem.Code, problem.Message, compact, cancellationToken);
+        }
+
         if (ProjectConflict(reference, projectOption))
         {
             return await WriteErrorAsync(services, PipelineKinds.Tests, "projectMismatch", ProjectConflictMessage, compact, cancellationToken);
@@ -306,7 +338,14 @@ public static class PipelineModule
             PipelineKinds.Tests,
             request,
             (scope, token) => scope.Reader.ReadTestsAsync(
-                new PipelineTestsQuery(reference.Id, scope.OrganizationUrl, scope.Project, normalizedOutcome, top ?? DefaultTop),
+                new PipelineTestsQuery(
+                    reference.Id,
+                    scope.OrganizationUrl,
+                    scope.Project,
+                    normalizedOutcome,
+                    top ?? DefaultTop,
+                    page.TestRunId,
+                    page.Skip ?? 0),
                 token),
             cancellationToken);
     }
@@ -431,6 +470,18 @@ public static class PipelineModule
             services.TimeProvider.GetUtcNow());
         await services.JsonOutput.WriteAsync(envelope, compact, cancellationToken);
         return exitCode;
+    }
+
+    /// <summary>Which test run to read and where in it to start. Skipping needs one run, because runs are read in turn.</summary>
+    private sealed record TestPage(int? TestRunId, int? Skip)
+    {
+        public (string Code, string Message)? Problem() => this switch
+        {
+            { TestRunId: < 1 } => ("invalidTestRunId", "The test run ID must be a positive integer."),
+            { Skip: < 0 } => ("invalidSkip", "The skip count must be zero or more."),
+            { Skip: not null, TestRunId: null } => ("skipNeedsTestRun", "--skip pages through one test run. Pass --test-run too."),
+            _ => null
+        };
     }
 
     private sealed record ReadRequest(

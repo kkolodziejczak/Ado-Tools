@@ -128,8 +128,8 @@ internal sealed class FixturePipelineSource : IPipelineSource
         Task.FromResult<IReadOnlyList<SourceTestRun>>(
             buildId switch
             {
-                9002 => [new SourceTestRun(7001, "Fabricated.Alpha unit tests", 4, 2, 0, 0, 2)],
-                9001 => [new SourceTestRun(7000, "Fabricated.Alpha build tests", 5, 5, 0, 0, 0)],
+                9002 => [new SourceTestRun(7001, "Fabricated.Alpha unit tests", 4, 2, 0, 0, 2, At(2026, 7, 9, 11, 2, 0), At(2026, 7, 9, 11, 8, 30))],
+                9001 => [new SourceTestRun(7000, "Fabricated.Alpha build tests", 5, 5, 0, 0, 0, At(2026, 7, 9, 10, 1, 0), At(2026, 7, 9, 10, 4, 0))],
                 8991 => [new SourceTestRun(7991, "Fabricated.Integration tests", 3, 1, 0, 0, 2)],
                 _ => []
             });
@@ -138,6 +138,7 @@ internal sealed class FixturePipelineSource : IPipelineSource
         string project,
         int testRunId,
         bool failedOnly,
+        int skip,
         int maxCount,
         CancellationToken cancellationToken)
     {
@@ -160,7 +161,7 @@ internal sealed class FixturePipelineSource : IPipelineSource
             results = results.Where(result => result.Outcome == "Failed");
         }
 
-        return Task.FromResult<IReadOnlyList<SourceTestResult>>(results.Take(maxCount).ToArray());
+        return Task.FromResult<IReadOnlyList<SourceTestResult>>(results.Skip(skip).Take(maxCount).ToArray());
     }
 
     private static SourceBuild? Build(int buildId) => buildId switch
@@ -171,6 +172,9 @@ internal sealed class FixturePipelineSource : IPipelineSource
         8991 => UnreadableBuild,
         _ => null
     };
+
+    private static DateTimeOffset At(int year, int month, int day, int hour, int minute, int second) =>
+        new(year, month, day, hour, minute, second, TimeSpan.Zero);
 
     private static SourceTimeline PassingTimeline() => new(
     [
@@ -227,7 +231,7 @@ internal sealed class FixturePipelineSource : IPipelineSource
 
     private static SourceTimeline UnreadableTimeline() => new(
     [
-        new SourceTimelineRecord(TestTaskId, "Task", "Run integration tests", "failed", 1, 1, 0, 601, "fabricated-agent-02", [])
+        new SourceTimelineRecord(TestTaskId, "Task", "Run integration tests", "failed", 1, 1, 0, 601, "fabricated-agent-02", [], null, At(2026, 7, 8, 12, 0, 30), At(2026, 7, 8, 12, 3, 50))
     ]);
 
     private static IReadOnlyList<string> LogLines(int logId) => logId switch

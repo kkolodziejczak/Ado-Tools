@@ -29,6 +29,13 @@ public static class PipelineDiagnosis
     public static IReadOnlyList<SourceTimelineRecord> FailedTasksWithLogs(IReadOnlyList<SourceTimelineRecord> failedRecords) =>
         failedRecords.Where(record => record.RecordType == "Task" && record.LogId is not null).ToArray();
 
+    /// <summary>The records with a log whose name is <paramref name="name"/>, ignoring case, whatever their result.</summary>
+    public static IReadOnlyList<SourceTimelineRecord> NamedRecordsWithLogs(SourceTimeline timeline, string name) =>
+        timeline.Records
+            .Where(record => record.LogId is not null && string.Equals(record.Name, name, StringComparison.OrdinalIgnoreCase))
+            .OrderBy(record => record.Order ?? int.MaxValue)
+            .ToArray();
+
     public static Uri BuildLink(Uri organizationUrl, string project, int buildId) =>
         new(organizationUrl, $"{Uri.EscapeDataString(project)}/_build/results?buildId={buildId}");
 
@@ -41,7 +48,7 @@ public static class PipelineDiagnosis
             .Select(test => TestResult(test, privacy, masker))
             .ToArray();
         int failedTestCount = FailedTestCount(testRuns, failedTests.Count);
-        IReadOnlyList<PipelineStepDocument> steps = Steps(failedRecords, privacy, masker);
+        IReadOnlyList<PipelineStepDocument> failedSteps = FailedSteps(failedRecords, privacy, masker);
         IReadOnlyList<PipelineLogTailDocument>? logTails = LogTails(evidence.LogTails, privacy, masker);
         return new PipelineRunDocument(
             build.Id,
@@ -59,12 +66,14 @@ public static class PipelineDiagnosis
             privacy.Person(build.RequestedFor),
             privacy.Person(build.RequestedBy),
             failedRecords.Count,
-            steps,
+            failedSteps,
+            StepTimings(evidence.Timeline),
             testRuns,
             failedTestCount,
             failedTests,
             failedTests.Count >= MaxFailedTests && failedTestCount > failedTests.Count,
             logTails,
+            logTails is null ? null : evidence.LogTailsTruncated,
             masker.MaskedCount);
     }
 
@@ -99,7 +108,14 @@ public static class PipelineDiagnosis
         FailedCount(run),
         run.NotApplicable,
         run.Incomplete,
-        run.Unanalyzed);
+        run.Unanalyzed,
+        run.StartedAtUtc,
+        run.FinishedAtUtc,
+        DurationInMs(run.StartedAtUtc, run.FinishedAtUtc));
+
+    /// <summary>The elapsed time between two instants; none when either is missing or the finish comes first.</summary>
+    private static double? DurationInMs(DateTimeOffset? startedAt, DateTimeOffset? finishedAt) =>
+        startedAt is { } start && finishedAt is { } finish && finish >= start ? (finish - start).TotalMilliseconds : null;
 
     /// <summary>The service's unanalyzed count when it reports one; otherwise the total minus the other outcomes.</summary>
     private static int? FailedCount(SourceTestRun run) =>
@@ -116,7 +132,23 @@ public static class PipelineDiagnosis
             ? testRuns.Sum(run => run.Failed ?? 0)
             : fetchedCount;
 
-    private static IReadOnlyList<PipelineStepDocument> Steps(
+    /// <summary>Every timeline record in the order it started; records that never started come last.</summary>
+    private static IReadOnlyList<PipelineStepTimingDocument> StepTimings(SourceTimeline timeline) =>
+        timeline.Records
+            .OrderBy(record => record.StartedAtUtc ?? DateTimeOffset.MaxValue)
+            .ThenBy(record => record.Order ?? int.MaxValue)
+            .Select(record => new PipelineStepTimingDocument(
+                record.Id,
+                record.ParentId,
+                record.RecordType,
+                record.Name,
+                record.Result,
+                record.StartedAtUtc,
+                record.FinishedAtUtc,
+                DurationInMs(record.StartedAtUtc, record.FinishedAtUtc)))
+            .ToArray();
+
+    private static IReadOnlyList<PipelineStepDocument> FailedSteps(
         IReadOnlyList<SourceTimelineRecord> failedRecords,
         EffectivePrivacy privacy,
         SecretMasker masker)
@@ -169,7 +201,7 @@ public static class PipelineDiagnosis
         privacy.Allows(PrivacyCategory.Logs)
             ? tails.Select(tail => tail with
             {
-                Lines = tail.Lines.Select(line => masker.Mask(line) ?? string.Empty).ToArray()
+                Lines = masker.MaskLines(tail.Lines)
             }).ToArray()
             : null;
 

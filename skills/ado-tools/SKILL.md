@@ -91,6 +91,12 @@ Errors you cannot fix yourself: `configurationNotFound` (the user runs `auth log
 4. When `privacy.withheld` lists `testMessages`, `stackTraces` or `logs`, the matching `null` fields were withheld. Report the failed step and test names you have, and say what the policy hides.
 5. Run a build again only when the user asks: `ado-write pr requeue <id-or-url> --dry-run` lists each build with its `evaluationId` and what would happen; `ado-write pr requeue <id-or-url>` requeues expired builds; add `--evaluation <evaluationId>` to rerun a failed one.
 
+### Find where a pipeline spends its time
+
+1. `ado-read pipeline run show <id-or-url> --compact`. `results[0].steps[]` holds every stage, job and task with `parentId`, `durationInMs`, `startedAtUtc` and `finishedAtUtc`; rank tasks by `durationInMs`. `testRuns[]` gives each test run's `name` and `durationInMs`.
+2. Slow tests of one finished test run: `ado-read pipeline test list --run <buildId> --project <name> --outcome all --test-run <testRuns[].id> --top 1000 --compact`; read each result's `durationInMs` and `automatedTestStorage`. More than 1000 results: repeat with `--skip 1000`, `--skip 2000`, and so on until fewer than `--top` come back. Page only through a finished run; while it runs, results can shift between pages.
+3. The log of a slow step, even one that succeeded: `ado-read pipeline run show <id-or-url> --step "<steps[].name>" --log-lines 500 --compact`, then read `logTails[].lines`; a test task's log often ends with the test tool's own summary. `logTails[].stepId` matches `steps[].id` when several steps share the name, and `logTailsTruncated` is true when more than 10 matched. It needs the `logs` privacy category.
+
 ### Triage or refine work items
 
 1. Find them: `ado-read work-item list --tag <tag> --state <state> --assignee me --compact` (also `--type`, `--area`, `--project`, `--top`; `--assignee none` for unassigned). `page.totalCount` above `page.returnedCount` means there are more than you got.

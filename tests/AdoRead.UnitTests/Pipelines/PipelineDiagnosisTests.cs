@@ -20,7 +20,7 @@ public sealed class PipelineDiagnosisTests
                 timeline: Timeline(FailedTask(order: 1, logId: 501, issues: [Issue("CS0246: missing type password=hunter2")])),
                 testRuns: [new SourceTestRun(7001, "Unit", 3, 2, 0, 0, 1)],
                 failedTests: [FailedTest("Expected 5 but was 3 password=hunter2", "at Fabricated.Test()")],
-                logTails: [new PipelineLogTailDocument(501, "Compile", 2, 1, ["ok", "token=abc123xyz"])]),
+                logTails: [new PipelineLogTailDocument(501, Guid.Empty, "Compile", 2, 1, ["ok", "token=abc123xyz"])]),
             TestPrivacy.Full,
             masker);
 
@@ -42,7 +42,7 @@ public sealed class PipelineDiagnosisTests
                 timeline: Timeline(FailedTask(order: 1, logId: 501, issues: [Issue("error CS0246")], workerName: "agent-01")),
                 testRuns: [new SourceTestRun(7001, "Unit", 3, 2, 0, 0, 1)],
                 failedTests: [FailedTest("Expected 5 but was 3", "at Fabricated.Test()")],
-                logTails: [new PipelineLogTailDocument(501, "Compile", 2, 1, ["line"])]),
+                logTails: [new PipelineLogTailDocument(501, Guid.Empty, "Compile", 2, 1, ["line"])]),
             TestPrivacy.For(new PrivacyPolicy(PrivacyLevel.Minimal)),
             new SecretMasker());
 
@@ -64,7 +64,7 @@ public sealed class PipelineDiagnosisTests
         PipelineRunDocument run = PipelineDiagnosis.Describe(
             Evidence(
                 timeline: Timeline(FailedTask(order: 1, logId: 501, issues: [Issue("error")], workerName: "agent-01")),
-                logTails: [new PipelineLogTailDocument(501, "Compile", 2, 1, ["line"])]),
+                logTails: [new PipelineLogTailDocument(501, Guid.Empty, "Compile", 2, 1, ["line"])]),
             TestPrivacy.For(new PrivacyPolicy(PrivacyLevel.Standard)),
             new SecretMasker());
 

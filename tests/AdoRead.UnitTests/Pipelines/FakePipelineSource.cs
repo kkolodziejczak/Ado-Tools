@@ -22,9 +22,12 @@ internal sealed class FakePipelineSource : IPipelineSource
     /// <summary>Test run ids whose results fail to read with a forbidden error.</summary>
     public HashSet<int> UnreadableTestRuns { get; } = [];
 
+    /// <summary>Build ids whose timeline fails to read with a transient timeout.</summary>
+    public HashSet<int> UnreadableTimelines { get; } = [];
+
     public List<string> Calls { get; } = [];
 
-    public List<(int TestRunId, bool FailedOnly, int MaxCount)> TestResultRequests { get; } = [];
+    public List<(int TestRunId, bool FailedOnly, int Skip, int MaxCount)> TestResultRequests { get; } = [];
 
     public Task<IReadOnlyList<SourceBuild>> GetPullRequestBuildsAsync(
         string project,
@@ -46,6 +49,11 @@ internal sealed class FakePipelineSource : IPipelineSource
     public Task<SourceTimeline> GetTimelineAsync(string project, int buildId, CancellationToken cancellationToken)
     {
         Calls.Add($"timeline:{buildId}");
+        if (UnreadableTimelines.Contains(buildId))
+        {
+            return Task.FromException<SourceTimeline>(new PipelineSourceException("timeout", "The timeline timed out.", transient: true));
+        }
+
         return Task.FromResult(Timelines.GetValueOrDefault(buildId) ?? SourceTimeline.Empty);
     }
 
@@ -79,11 +87,12 @@ internal sealed class FakePipelineSource : IPipelineSource
         string project,
         int testRunId,
         bool failedOnly,
+        int skip,
         int maxCount,
         CancellationToken cancellationToken)
     {
         Calls.Add($"testResults:{testRunId}");
-        TestResultRequests.Add((testRunId, failedOnly, maxCount));
+        TestResultRequests.Add((testRunId, failedOnly, skip, maxCount));
         if (UnreadableTestRuns.Contains(testRunId))
         {
             return Task.FromException<IReadOnlyList<SourceTestResult>>(new PipelineSourceException(
@@ -98,6 +107,6 @@ internal sealed class FakePipelineSource : IPipelineSource
             results = results.Where(result => result.Outcome == "Failed");
         }
 
-        return Task.FromResult<IReadOnlyList<SourceTestResult>>(results.Take(maxCount).ToArray());
+        return Task.FromResult<IReadOnlyList<SourceTestResult>>(results.Skip(skip).Take(maxCount).ToArray());
     }
 }

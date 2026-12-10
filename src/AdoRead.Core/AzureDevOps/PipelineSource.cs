@@ -140,6 +140,7 @@ public sealed class PipelineSource(IPipelineClient client) : IPipelineSource
         string project,
         int testRunId,
         bool failedOnly,
+        int skip,
         int maxCount,
         CancellationToken cancellationToken)
     {
@@ -154,7 +155,7 @@ public sealed class PipelineSource(IPipelineClient client) : IPipelineSource
                     project,
                     testRunId,
                     failedOnly,
-                    results.Count,
+                    skip + results.Count,
                     pageSize,
                     cancellationToken);
                 results.AddRange(page.Select(result => MapTestResult(testRunId, result)));
@@ -203,7 +204,10 @@ public sealed class PipelineSource(IPipelineClient client) : IPipelineSource
         source.WarningCount,
         source.Log?.Id,
         source.WorkerName,
-        (source.Issues ?? []).Select(MapIssue).ToArray());
+        (source.Issues ?? []).Select(MapIssue).ToArray(),
+        source.ParentId,
+        ToUtc(source.StartTime),
+        ToUtc(source.FinishTime));
 
     private static SourceIssue MapIssue(Issue source) => new(
         StableEnum<IssueType>(source.Type),
@@ -218,7 +222,9 @@ public sealed class PipelineSource(IPipelineClient client) : IPipelineSource
         source.PassedTests,
         source.NotApplicableTests,
         source.IncompleteTests,
-        source.UnanalyzedTests);
+        source.UnanalyzedTests,
+        ToUtc(source.StartedDate),
+        ToUtc(source.CompletedDate));
 
     private static SourceTestResult MapTestResult(int testRunId, TestCaseResult source) => new(
         testRunId,
@@ -237,7 +243,8 @@ public sealed class PipelineSource(IPipelineClient client) : IPipelineSource
         source.ErrorMessage,
         source.StackTrace);
 
-    private static DateTimeOffset? ToUtc(DateTime? value) => value is null || value == default
+    /// <summary>The instant as UTC; none when the SDK leaves it unset (null or <see cref="DateTime.MinValue"/>).</summary>
+    private static DateTimeOffset? ToUtc(DateTime? value) => value is null || value.Value == default
         ? null
         : new DateTimeOffset(value.Value.ToUniversalTime());
 

@@ -205,7 +205,7 @@ public sealed class PipelineReaderTests
         Assert.Equal("success", envelope.Status);
         PipelineTestResultDocument test = Assert.Single(envelope.Results);
         Assert.Equal("Failed", test.Outcome);
-        Assert.Contains((7001, true, 1), pipelines.TestResultRequests);
+        Assert.Contains((7001, true, 0, 1), pipelines.TestResultRequests);
     }
 
     [Fact]
@@ -219,7 +219,7 @@ public sealed class PipelineReaderTests
             CancellationToken.None);
 
         Assert.Equal(new[] { "Failed", "Failed", "Passed" }, envelope.Results.Select(test => test.Outcome).ToArray());
-        Assert.Contains((7001, false, 10), pipelines.TestResultRequests);
+        Assert.Contains((7001, false, 0, 10), pipelines.TestResultRequests);
     }
 
     [Fact]
@@ -236,6 +236,212 @@ public sealed class PipelineReaderTests
         Assert.NotNull(test.StackTrace);
         Assert.Empty(envelope.Privacy!.Withheld);
     }
+
+    [Fact]
+    public async Task ReadBuildAsync_ReportsTheTimingOfEveryStepAndTestRun()
+    {
+        var pipelines = TimedPipelines();
+        var reader = Reader(pipelines, Privacy(PrivacyLevel.Standard));
+
+        SearchEnvelope<PipelineRunDocument> envelope = await reader.ReadBuildAsync(
+            new PipelineRunQuery(300, Organization, "Payments", 50),
+            CancellationToken.None);
+
+        PipelineRunDocument run = Assert.Single(envelope.Results);
+        Assert.Equal(new[] { "Build", "Restore", "dotnet Unit Test" }, run.Steps!.Select(step => step.Name).ToArray());
+        PipelineStepTimingDocument test = run.Steps![2];
+        Assert.Equal(StageId, test.ParentId);
+        Assert.Equal("succeeded", test.Result);
+        Assert.Equal(Start.AddMinutes(1), test.StartedAtUtc);
+        Assert.Equal(Start.AddMinutes(14), test.FinishedAtUtc);
+        Assert.Equal(TimeSpan.FromMinutes(13).TotalMilliseconds, test.DurationInMs);
+        PipelineTestRunDocument testRun = Assert.Single(run.TestRuns);
+        Assert.Equal(Start.AddMinutes(2), testRun.StartedAtUtc);
+        Assert.Equal(Start.AddMinutes(12), testRun.FinishedAtUtc);
+        Assert.Equal(TimeSpan.FromMinutes(10).TotalMilliseconds, testRun.DurationInMs);
+    }
+
+    [Fact]
+    public async Task ReadPullRequestAsync_LeavesTheStepTimelineToRunShow()
+    {
+        var pipelines = TimedPipelines();
+
+        SearchEnvelope<PullRequestPipelinesDocument> envelope = await ReadPullRequestAsync(pipelines, Privacy(PrivacyLevel.Full));
+
+        PipelineRunDocument run = Assert.Single(Assert.Single(envelope.Results).Runs);
+        Assert.Null(run.Steps);
+        Assert.NotNull(Assert.Single(run.TestRuns).DurationInMs);
+    }
+
+    [Fact]
+    public async Task ReadBuildAsync_StepReturnsTheLogTailOfAStepThatSucceeded()
+    {
+        var pipelines = TimedPipelines();
+        var reader = Reader(pipelines, Privacy(PrivacyLevel.Full));
+
+        SearchEnvelope<PipelineRunDocument> envelope = await reader.ReadBuildAsync(
+            new PipelineRunQuery(300, Organization, "Payments", 2, Step: "DOTNET unit test"),
+            CancellationToken.None);
+
+        Assert.Equal("success", envelope.Status);
+        PipelineLogTailDocument tail = Assert.Single(Assert.Single(envelope.Results).LogTails!);
+        Assert.Equal("dotnet Unit Test", tail.StepName);
+        Assert.Equal(UnitTestTaskId, tail.StepId);
+        Assert.False(Assert.Single(envelope.Results).LogTailsTruncated);
+        Assert.Equal(new[] { "Passed Fabricated.Tests.dll [8 m 1 s]", "Total time: 12 Minutes" }, tail.Lines.ToArray());
+    }
+
+    [Fact]
+    public async Task ReadBuildAsync_StepThatNoRecordHasIsPartialWithAReason()
+    {
+        var pipelines = TimedPipelines();
+        var reader = Reader(pipelines, Privacy(PrivacyLevel.Full));
+
+        SearchEnvelope<PipelineRunDocument> envelope = await reader.ReadBuildAsync(
+            new PipelineRunQuery(300, Organization, "Payments", 2, Step: "Missing"),
+            CancellationToken.None);
+
+        Assert.Equal("partial", envelope.Status);
+        Assert.Empty(Assert.Single(envelope.Results).LogTails!);
+        Assert.Equal("stepNotFound", Assert.Single(envelope.Errors).Code);
+        Assert.DoesNotContain(pipelines.Calls, call => call.StartsWith("logs:", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task ReadBuildAsync_StepAfterAFailedTimelineReadReportsOnlyThatFailure()
+    {
+        var pipelines = TimedPipelines();
+        pipelines.UnreadableTimelines.Add(300);
+        var reader = Reader(pipelines, Privacy(PrivacyLevel.Full));
+
+        SearchEnvelope<PipelineRunDocument> envelope = await reader.ReadBuildAsync(
+            new PipelineRunQuery(300, Organization, "Payments", 2, Step: "dotnet Unit Test"),
+            CancellationToken.None);
+
+        Assert.Equal("partial", envelope.Status);
+        Assert.Equal("timeout", Assert.Single(envelope.Errors).Code);
+    }
+
+    [Fact]
+    public async Task ReadBuildAsync_StepWhoseLogIsMissingFromTheLogListIsPartialWithAReason()
+    {
+        var pipelines = TimedPipelines();
+        pipelines.Logs[300] = [new SourceBuildLog(601, 1)];
+        var reader = Reader(pipelines, Privacy(PrivacyLevel.Full));
+
+        SearchEnvelope<PipelineRunDocument> envelope = await reader.ReadBuildAsync(
+            new PipelineRunQuery(300, Organization, "Payments", 2, Step: "dotnet Unit Test"),
+            CancellationToken.None);
+
+        Assert.Equal("partial", envelope.Status);
+        SearchError error = Assert.Single(envelope.Errors);
+        Assert.Equal("stepLogUnavailable", error.Code);
+        Assert.Contains("dotnet Unit Test", error.Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task ReadBuildAsync_StepWithMoreThanTenMatchesFlagsTheCutAndNamesEachStep()
+    {
+        var pipelines = TimedPipelines();
+        SourceTimelineRecord[] shards = Enumerable.Range(1, 12)
+            .Select(shard => new SourceTimelineRecord(
+                Guid.Parse($"00000000-0000-0000-0000-{shard:D12}"), "Task", "Shard", "succeeded", shard, 0, 0, 700 + shard, null, []))
+            .ToArray();
+        pipelines.Timelines[300] = new SourceTimeline(shards);
+        pipelines.Logs[300] = shards.Select(shard => new SourceBuildLog(shard.LogId!.Value, 1)).ToArray();
+        var reader = Reader(pipelines, Privacy(PrivacyLevel.Full));
+
+        SearchEnvelope<PipelineRunDocument> envelope = await reader.ReadBuildAsync(
+            new PipelineRunQuery(300, Organization, "Payments", 2, Step: "Shard"),
+            CancellationToken.None);
+
+        PipelineRunDocument run = Assert.Single(envelope.Results);
+        Assert.True(run.LogTailsTruncated);
+        Assert.Equal(shards.Take(10).Select(shard => shard.Id), run.LogTails!.Select(tail => tail.StepId));
+    }
+
+    [Fact]
+    public async Task ReadBuildAsync_StepLogWithAPrivateKeyAcrossLinesIsMasked()
+    {
+        var pipelines = TimedPipelines();
+        pipelines.Logs[300] = [new SourceBuildLog(602, 5)];
+        pipelines.LogLines[602] =
+            ["Signing", "-----BEGIN RSA PRIVATE KEY-----", "RmFicmljYXRlZEtleUJvZHk=", "-----END RSA PRIVATE KEY-----", "Signed"];
+        var reader = Reader(pipelines, Privacy(PrivacyLevel.Full));
+
+        SearchEnvelope<PipelineRunDocument> envelope = await reader.ReadBuildAsync(
+            new PipelineRunQuery(300, Organization, "Payments", 50, Step: "dotnet Unit Test"),
+            CancellationToken.None);
+
+        PipelineRunDocument run = Assert.Single(envelope.Results);
+        Assert.Equal(new[] { "Signing", "***", "***", "***", "Signed" }, Assert.Single(run.LogTails!).Lines);
+        Assert.Equal(1, run.MaskedSecretCount);
+    }
+
+    [Fact]
+    public async Task ReadBuildAsync_TestRunThatFinishedBeforeItStartedHasNoDuration()
+    {
+        var pipelines = TimedPipelines();
+        pipelines.TestRuns[300] = [new SourceTestRun(7001, "Unit", 2, 2, 0, 0, 0, Start.AddMinutes(5), Start)];
+        var reader = Reader(pipelines, Privacy(PrivacyLevel.Full));
+
+        SearchEnvelope<PipelineRunDocument> envelope = await reader.ReadBuildAsync(
+            new PipelineRunQuery(300, Organization, "Payments", 50),
+            CancellationToken.None);
+
+        Assert.Null(Assert.Single(Assert.Single(envelope.Results).TestRuns).DurationInMs);
+    }
+
+    [Fact]
+    public async Task ReadTestsAsync_TestRunFilterReadsOnlyThatRunFromTheSkip()
+    {
+        var pipelines = FailingPipelines();
+        pipelines.TestRuns[300] = [new SourceTestRun(7000, "Other", 1, 1, 0, 0, 0), .. pipelines.TestRuns[300]];
+        var reader = Reader(pipelines, Privacy(PrivacyLevel.Full));
+
+        SearchEnvelope<PipelineTestResultDocument> envelope = await reader.ReadTestsAsync(
+            new PipelineTestsQuery(300, Organization, "Payments", "all", 10, TestRunId: 7001, Skip: 2),
+            CancellationToken.None);
+
+        Assert.Equal("success", envelope.Status);
+        Assert.Equal("Passing", Assert.Single(envelope.Results).TestCaseTitle);
+        Assert.Equal([(7001, false, 2, 10)], pipelines.TestResultRequests);
+    }
+
+    [Fact]
+    public async Task ReadTestsAsync_TestRunThatTheBuildDoesNotHaveIsNotFoundWithAReason()
+    {
+        var reader = Reader(FailingPipelines(), Privacy(PrivacyLevel.Full));
+
+        SearchEnvelope<PipelineTestResultDocument> envelope = await reader.ReadTestsAsync(
+            new PipelineTestsQuery(300, Organization, "Payments", "all", 10, TestRunId: 9999),
+            CancellationToken.None);
+
+        Assert.Equal("notFound", envelope.Status);
+        Assert.Equal("testRunNotFound", Assert.Single(envelope.Errors).Code);
+    }
+
+    private static readonly Guid StageId = Guid.Parse("00000000-0000-0000-0000-000000000601");
+    private static readonly Guid UnitTestTaskId = Guid.Parse("00000000-0000-0000-0000-000000000602");
+
+    /// <summary>A build that succeeded: a 14-minute stage whose unit-test task takes 13 of them.</summary>
+    private static FakePipelineSource TimedPipelines() => new()
+    {
+        PullRequestBuilds = [Build(300, definitionId: 10, sourceVersion: "merge-1", Start)],
+        Builds = { [300] = Build(300, definitionId: 10, sourceVersion: "merge-1", Start) },
+        Timelines =
+        {
+            [300] = new SourceTimeline(
+            [
+                new SourceTimelineRecord(UnitTestTaskId, "Task", "dotnet Unit Test", "succeeded", 2, 0, 0, 602, "agent-01", [], StageId, Start.AddMinutes(1), Start.AddMinutes(14)),
+                new SourceTimelineRecord(StageId, "Stage", "Build", "succeeded", 1, 0, 0, null, null, [], null, Start, Start.AddMinutes(14)),
+                new SourceTimelineRecord(Guid.NewGuid(), "Task", "Restore", "succeeded", 1, 0, 0, 601, "agent-01", [], StageId, Start, Start.AddMinutes(1))
+            ])
+        },
+        Logs = { [300] = [new SourceBuildLog(601, 1), new SourceBuildLog(602, 3)] },
+        LogLines = { [602] = ["Starting", "Passed Fabricated.Tests.dll [8 m 1 s]", "Total time: 12 Minutes"] },
+        TestRuns = { [300] = [new SourceTestRun(7001, "Unit", 2, 2, 0, 0, 0, Start.AddMinutes(2), Start.AddMinutes(12))] }
+    };
 
     private static FakePipelineSource FailingPipelines()
     {
