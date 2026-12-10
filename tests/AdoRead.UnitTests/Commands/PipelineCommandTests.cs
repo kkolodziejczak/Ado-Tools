@@ -153,10 +153,21 @@ public sealed class PipelineCommandTests
         var pipelines = new FakePipelineSource { Builds = { [300] = Build(300) } };
 
         var (_, output, _) = await InvokeAsync(
-            ["pipeline", "run", "show", "300", "--project", "Payments", "--step", "dotnet Unit Test", "--compact"],
+            ["pipeline", "run", "show", "300", "--project", "Payments", "--step", "  dotnet Unit Test ", "--compact"],
             pipelines);
 
         Assert.Equal("dotnet Unit Test", output.RootElement.GetProperty("query").GetProperty("step").GetString());
+    }
+
+    [Fact]
+    public async Task Run_BlankStepIsRejectedBeforeASession()
+    {
+        var (exitCode, output, factory) = await InvokeAsync(
+            ["pipeline", "run", "show", "300", "--project", "Payments", "--step", "  ", "--compact"]);
+
+        Assert.Equal(ExitCodes.InvalidInputOrConfiguration, exitCode);
+        Assert.Equal("invalidStep", FirstError(output).GetProperty("code").GetString());
+        Assert.Equal(0, factory.Created);
     }
 
     [Fact]

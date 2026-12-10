@@ -73,6 +73,7 @@ public static class PipelineDiagnosis
             failedTests,
             failedTests.Count >= MaxFailedTests && failedTestCount > failedTests.Count,
             logTails,
+            logTails is null ? null : evidence.LogTailsTruncated,
             masker.MaskedCount);
     }
 
@@ -112,8 +113,9 @@ public static class PipelineDiagnosis
         run.FinishedAtUtc,
         DurationInMs(run.StartedAtUtc, run.FinishedAtUtc));
 
+    /// <summary>The elapsed time between two instants; none when either is missing or the finish comes first.</summary>
     private static double? DurationInMs(DateTimeOffset? startedAt, DateTimeOffset? finishedAt) =>
-        startedAt is { } start && finishedAt is { } finish ? (finish - start).TotalMilliseconds : null;
+        startedAt is { } start && finishedAt is { } finish && finish >= start ? (finish - start).TotalMilliseconds : null;
 
     /// <summary>The service's unanalyzed count when it reports one; otherwise the total minus the other outcomes.</summary>
     private static int? FailedCount(SourceTestRun run) =>
@@ -199,7 +201,7 @@ public static class PipelineDiagnosis
         privacy.Allows(PrivacyCategory.Logs)
             ? tails.Select(tail => tail with
             {
-                Lines = tail.Lines.Select(line => masker.Mask(line) ?? string.Empty).ToArray()
+                Lines = masker.MaskLines(tail.Lines)
             }).ToArray()
             : null;
 

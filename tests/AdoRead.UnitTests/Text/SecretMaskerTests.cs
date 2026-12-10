@@ -99,6 +99,61 @@ public sealed class SecretMaskerTests
         Assert.Equal(1, masker.MaskedCount);
     }
 
+    [Theory]
+    [InlineData("Password: hunter2", "Password: ***")]
+    [InlineData("{\"password\": \"hunter2\", \"user\": \"x\"}", "{\"password\": \"***\", \"user\": \"x\"}")]
+    [InlineData("client_secret: abc123xyz", "client_secret: ***")]
+    [InlineData("ApiKey:abc123xyz", "ApiKey:***")]
+    [InlineData("{\"access_token\":\"abc.def\"}", "{\"access_token\":\"***\"}")]
+    [InlineData("\"token\": \"abc123xyz\"", "\"token\": \"***\"")]
+    public void Mask_CredentialWrittenWithAColon_ReplacesTheValue(string input, string expected)
+    {
+        var masker = new SecretMasker();
+
+        Assert.Equal(expected, masker.Mask(input));
+        Assert.Equal(1, masker.MaskedCount);
+    }
+
+    [Fact]
+    public void MaskLines_PrivateKeyAcrossLines_ReplacesEveryLineOfTheBlock()
+    {
+        var masker = new SecretMasker();
+
+        IReadOnlyList<string> masked = masker.MaskLines(
+            ["key:", "-----BEGIN RSA PRIVATE KEY-----", "MIIBOgIBAAJBAKj", "QmFzZTY0Ym9keQ==", "-----END RSA PRIVATE KEY-----", "next line"]);
+
+        Assert.Equal(new[] { "key:", "***", "***", "***", "***", "next line" }, masked);
+        Assert.Equal(1, masker.MaskedCount);
+    }
+
+    [Fact]
+    public void MaskLines_WindowThatStartsInsideAKey_ReplacesTheLinesUpToItsEnd()
+    {
+        var masker = new SecretMasker();
+
+        IReadOnlyList<string> masked = masker.MaskLines(["QmFzZTY0Ym9keQ==", "-----END PRIVATE KEY-----", "next line"]);
+
+        Assert.Equal(new[] { "***", "***", "next line" }, masked);
+    }
+
+    [Fact]
+    public void MaskLines_WindowThatEndsInsideAKey_ReplacesTheLinesFromItsStart()
+    {
+        var masker = new SecretMasker();
+
+        IReadOnlyList<string> masked = masker.MaskLines(["before", "-----BEGIN OPENSSH PRIVATE KEY-----", "b3BlbnNzaC1rZXk="]);
+
+        Assert.Equal(new[] { "before", "***", "***" }, masked);
+    }
+
+    [Fact]
+    public void MaskLines_OtherLines_AreMaskedOneByOne()
+    {
+        var masker = new SecretMasker();
+
+        Assert.Equal(new[] { "ok", "password=***" }, masker.MaskLines(["ok", "password=hunter2"]));
+    }
+
     [Fact]
     public void Mask_AwsAccessKey_ReplacesTheKey()
     {
@@ -112,6 +167,8 @@ public sealed class SecretMaskerTests
     [InlineData("Expected 5 but was 3")]
     [InlineData("Assert.Equal() Failure: Expected 'token' but was ''")]
     [InlineData("the Bearer token is missing")]
+    [InlineData("error CS1525: Unexpected token: '}'")]
+    [InlineData("pwd: /home/agent/work")]
     [InlineData("commit 3f2a9c1d8e7b6a5f4e3d2c1b0a9f8e7d6c5b4a39 failed")]
     public void Mask_NormalText_IsUnchanged(string input)
     {

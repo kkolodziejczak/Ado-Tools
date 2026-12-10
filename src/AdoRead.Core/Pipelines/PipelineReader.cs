@@ -283,12 +283,12 @@ public sealed class PipelineReader(
         CancellationToken cancellationToken)
     {
         var errors = new List<SearchError>();
-        SourceTimeline timeline = await Attempt(
+        SourceTimeline? timeline = await Attempt(
             () => pipelines.GetTimelineAsync(project, build.Id, cancellationToken),
             project,
             build.Id,
             "timeline",
-            errors) ?? SourceTimeline.Empty;
+            errors);
         IReadOnlyList<SourceTestRun> testRuns = await Attempt(
             () => pipelines.GetTestRunsAsync(project, build.Id, cancellationToken),
             project,
@@ -301,16 +301,17 @@ public sealed class PipelineReader(
             testRuns,
             errors,
             cancellationToken);
-        IReadOnlyList<PipelineLogTailDocument> logTails = privacy.Allows(PrivacyCategory.Logs)
-            ? await ReadLogTailsAsync(project, build.Id, LogTailRecords(timeline, step, project, errors), logLines, errors, cancellationToken)
-            : [];
+        LogTailRead logTails = privacy.Allows(PrivacyCategory.Logs)
+            ? await ReadLogTailsAsync(project, build.Id, LogTailRecords(timeline, step, project, errors), step, logLines, errors, cancellationToken)
+            : LogTailRead.None;
         var evidence = new PipelineRunEvidence(
             build,
-            timeline,
+            timeline ?? SourceTimeline.Empty,
             testRuns,
             failedTests,
-            logTails,
-            PipelineDiagnosis.BuildLink(organizationUrl, project, build.Id));
+            logTails.Tails,
+            PipelineDiagnosis.BuildLink(organizationUrl, project, build.Id),
+            logTails.Truncated);
         return new PipelineRunRead(PipelineDiagnosis.Describe(evidence, privacy, new SecretMasker()), errors);
     }
 
@@ -345,14 +346,20 @@ public sealed class PipelineReader(
 
     /// <summary>
     /// The records whose log tails a run returns: the steps named <paramref name="step"/> whatever their result,
-    /// or else the first failed tasks. A name that no record with a log has becomes an error.
+    /// or else the failed tasks. A name that no record with a log has becomes an error, but only when the timeline
+    /// was read: an unreadable timeline already has its own error.
     /// </summary>
     private static IReadOnlyList<SourceTimelineRecord> LogTailRecords(
-        SourceTimeline timeline,
+        SourceTimeline? timeline,
         string? step,
         string project,
         List<SearchError> errors)
     {
+        if (timeline is null)
+        {
+            return [];
+        }
+
         if (step is null)
         {
             return PipelineDiagnosis.FailedTasksWithLogs(PipelineDiagnosis.FailedRecords(timeline));
@@ -367,15 +374,24 @@ public sealed class PipelineReader(
         return named;
     }
 
-    /// <summary>The last <paramref name="logLines"/> lines of each record's log, using the line count from the build log list.</summary>
-    private async Task<IReadOnlyList<PipelineLogTailDocument>> ReadLogTailsAsync(
+    /// <summary>
+    /// The last <paramref name="logLines"/> lines of the first records' logs, using the line count from the build
+    /// log list. A step asked for by name whose log has no lines to read becomes an error.
+    /// </summary>
+    private async Task<LogTailRead> ReadLogTailsAsync(
         string project,
         int buildId,
         IReadOnlyList<SourceTimelineRecord> records,
+        string? step,
         int logLines,
         List<SearchError> errors,
         CancellationToken cancellationToken)
     {
+        if (records.Count == 0)
+        {
+            return LogTailRead.None;
+        }
+
         IReadOnlyList<SourceBuildLog>? logs = await Attempt(
             () => pipelines.GetBuildLogsAsync(project, buildId, cancellationToken),
             project,
@@ -384,7 +400,7 @@ public sealed class PipelineReader(
             errors);
         if (logs is null)
         {
-            return [];
+            return LogTailRead.None;
         }
 
         var tails = new List<PipelineLogTailDocument>();
@@ -393,6 +409,16 @@ public sealed class PipelineReader(
             SourceBuildLog? log = logs.FirstOrDefault(candidate => candidate.Id == task.LogId);
             if (log is null || log.LineCount is not > 0)
             {
+                if (step is not null)
+                {
+                    errors.Add(new SearchError(
+                        "build",
+                        project,
+                        "stepLogUnavailable",
+                        $"Build {buildId} step '{task.Name}' ({task.Id}) has no log lines to read.",
+                        false));
+                }
+
                 continue;
             }
 
@@ -407,11 +433,11 @@ public sealed class PipelineReader(
                 errors);
             if (lines is not null)
             {
-                tails.Add(new PipelineLogTailDocument(logId, task.Name, lastLine, firstLine, lines));
+                tails.Add(new PipelineLogTailDocument(logId, task.Id, task.Name, lastLine, firstLine, lines));
             }
         }
 
-        return tails;
+        return new LogTailRead(tails, records.Count > MaxTasksWithLogs);
     }
 
     /// <summary>Runs one read. A failure becomes an error for this build and the read continues without it.</summary>
@@ -460,6 +486,12 @@ public sealed class PipelineReader(
 
     private SearchEnvelope<T> Failure<T>(string kind, object query, SearchError error, string status = "error") =>
         CreateEnvelope<T>(kind, query, status, [], [error], []);
+
+    /// <summary>The log tails read for a run, and whether more records had logs than were read.</summary>
+    private sealed record LogTailRead(IReadOnlyList<PipelineLogTailDocument> Tails, bool Truncated)
+    {
+        public static LogTailRead None { get; } = new([], false);
+    }
 
     private sealed record PipelineRunRead(PipelineRunDocument Document, IReadOnlyList<SearchError> Errors);
 }

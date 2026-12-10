@@ -94,8 +94,8 @@ Errors you cannot fix yourself: `configurationNotFound` (the user runs `auth log
 ### Find where a pipeline spends its time
 
 1. `ado-read pipeline run show <id-or-url> --compact`. `results[0].steps[]` holds every stage, job and task with `parentId`, `durationInMs`, `startedAtUtc` and `finishedAtUtc`; rank tasks by `durationInMs`. `testRuns[]` gives each test run's `name` and `durationInMs`.
-2. Slow tests of one test run: `ado-read pipeline test list --run <buildId> --project <name> --outcome all --test-run <testRuns[].id> --top 1000 --compact`; read each result's `durationInMs` and `automatedTestStorage`. More than 1000 results: repeat with `--skip 1000`, `--skip 2000`, and so on until fewer than `--top` come back.
-3. The test tool's own summary (per-assembly times): `ado-read pipeline run show <id-or-url> --step "<steps[].name>" --log-lines 500 --compact`, then read `logTails[].lines`. It needs the `logs` privacy category.
+2. Slow tests of one finished test run: `ado-read pipeline test list --run <buildId> --project <name> --outcome all --test-run <testRuns[].id> --top 1000 --compact`; read each result's `durationInMs` and `automatedTestStorage`. More than 1000 results: repeat with `--skip 1000`, `--skip 2000`, and so on until fewer than `--top` come back. Page only through a finished run; while it runs, results can shift between pages.
+3. The log of a slow step, even one that succeeded: `ado-read pipeline run show <id-or-url> --step "<steps[].name>" --log-lines 500 --compact`, then read `logTails[].lines`; a test task's log often ends with the test tool's own summary. `logTails[].stepId` matches `steps[].id` when several steps share the name, and `logTailsTruncated` is true when more than 10 matched. It needs the `logs` privacy category.
 
 ### Triage or refine work items
 

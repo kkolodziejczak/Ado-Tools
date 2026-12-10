@@ -173,7 +173,7 @@ public static class PipelineModule
 
     private static Option<int?> CreateLogLinesOption() => new("--log-lines")
     {
-        Description = $"Last log lines to return per failed task. Default {DefaultLogLines}, range 1 to {MaxLogLines}."
+        Description = $"Last log lines to return per failed task, or per step named by --step. Default {DefaultLogLines}, range 1 to {MaxLogLines}."
     };
 
     private static async Task<int> RunPullRequestAsync(
@@ -256,6 +256,12 @@ public static class PipelineModule
             return await WriteErrorAsync(services, PipelineKinds.Run, "invalidLogLines", LogLinesMessage, compact, cancellationToken);
         }
 
+        string? stepName = step?.Trim();
+        if (stepName is "")
+        {
+            return await WriteErrorAsync(services, PipelineKinds.Run, "invalidStep", "The step name must not be blank.", compact, cancellationToken);
+        }
+
         if (ProjectConflict(reference, projectOption))
         {
             return await WriteErrorAsync(services, PipelineKinds.Run, "projectMismatch", ProjectConflictMessage, compact, cancellationToken);
@@ -268,7 +274,7 @@ public static class PipelineModule
             PipelineKinds.Run,
             request,
             (scope, token) => scope.Reader.ReadBuildAsync(
-                new PipelineRunQuery(reference.Id, scope.OrganizationUrl, scope.Project, logLines ?? DefaultLogLines, step),
+                new PipelineRunQuery(reference.Id, scope.OrganizationUrl, scope.Project, logLines ?? DefaultLogLines, stepName),
                 token),
             cancellationToken);
     }

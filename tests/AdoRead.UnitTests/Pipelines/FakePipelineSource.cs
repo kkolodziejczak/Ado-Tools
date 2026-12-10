@@ -22,6 +22,9 @@ internal sealed class FakePipelineSource : IPipelineSource
     /// <summary>Test run ids whose results fail to read with a forbidden error.</summary>
     public HashSet<int> UnreadableTestRuns { get; } = [];
 
+    /// <summary>Build ids whose timeline fails to read with a transient timeout.</summary>
+    public HashSet<int> UnreadableTimelines { get; } = [];
+
     public List<string> Calls { get; } = [];
 
     public List<(int TestRunId, bool FailedOnly, int Skip, int MaxCount)> TestResultRequests { get; } = [];
@@ -46,6 +49,11 @@ internal sealed class FakePipelineSource : IPipelineSource
     public Task<SourceTimeline> GetTimelineAsync(string project, int buildId, CancellationToken cancellationToken)
     {
         Calls.Add($"timeline:{buildId}");
+        if (UnreadableTimelines.Contains(buildId))
+        {
+            return Task.FromException<SourceTimeline>(new PipelineSourceException("timeout", "The timeline timed out.", transient: true));
+        }
+
         return Task.FromResult(Timelines.GetValueOrDefault(buildId) ?? SourceTimeline.Empty);
     }
 

@@ -243,7 +243,8 @@ public sealed class PipelineSource(IPipelineClient client) : IPipelineSource
         source.ErrorMessage,
         source.StackTrace);
 
-    private static DateTimeOffset? ToUtc(DateTime? value) => value is null || value == default
+    /// <summary>The instant as UTC; none when the SDK leaves it unset (null or <see cref="DateTime.MinValue"/>).</summary>
+    private static DateTimeOffset? ToUtc(DateTime? value) => value is null || value.Value == default
         ? null
         : new DateTimeOffset(value.Value.ToUniversalTime());
 

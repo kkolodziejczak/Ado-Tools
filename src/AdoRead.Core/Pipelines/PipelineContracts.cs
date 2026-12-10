@@ -71,6 +71,7 @@ public sealed record PipelineRunDocument(
     IReadOnlyList<PipelineTestResultDocument> FailedTests,
     bool FailedTestsTruncated,
     IReadOnlyList<PipelineLogTailDocument>? LogTails,
+    bool? LogTailsTruncated,
     int MaskedSecretCount);
 
 /// <summary>A failed stage, job or task of a build.</summary>
@@ -131,9 +132,13 @@ public sealed record PipelineTestResultDocument(
 
 public sealed record PipelineFailingSinceDocument(DateTimeOffset? DateUtc, int? BuildId, string? BuildNumber);
 
-/// <summary>The last lines of one failed task's log, numbered 1-based from the start of the log.</summary>
+/// <summary>
+/// The last lines of one step's log, numbered 1-based from the start of the log. <see cref="StepId"/> is the
+/// step's <c>id</c> in <c>steps</c> and <c>failedSteps</c>.
+/// </summary>
 public sealed record PipelineLogTailDocument(
     int LogId,
+    Guid StepId,
     string? StepName,
     long? LineCount,
     long FirstLine,
@@ -146,4 +151,5 @@ public sealed record PipelineRunEvidence(
     IReadOnlyList<SourceTestRun> TestRuns,
     IReadOnlyList<SourceTestResult> FailedTests,
     IReadOnlyList<PipelineLogTailDocument> LogTails,
-    Uri? BrowserUrl);
+    Uri? BrowserUrl,
+    bool LogTailsTruncated = false);

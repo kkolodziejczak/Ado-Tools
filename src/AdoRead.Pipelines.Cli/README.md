@@ -38,7 +38,7 @@ Withheld fields come back as `null` or empty. `privacy show` shows what is allow
 | --- | --- |
 | `run list --pr <id-or-url> [--project <name>] [--repository <name>] [--log-lines <1..500>]` | The latest run of every pipeline for the pull request's current commit, each one diagnosed |
 | `run show <id-or-url> [--project <name>] [--log-lines <1..500>] [--step <name>]` | One build, diagnosed, with the timing of every step and test run |
-| `test list --run <id-or-url> [--project <name>] [--outcome failed|all] [--top <n>] [--test-run <id> [--skip <n>]]` | One build's test results (only failed ones by default) |\|all] [--top <n>]` | One build's test results (only failed ones by default) |
+| `test list --run <id-or-url> [--project <name>] [--outcome failed\|all] [--top <n>] [--test-run <id> [--skip <n>]]` | One build's test results (only failed ones by default) |
 | `project list`, `team list` | Projects and teams you can use as `--project` |
 | `config`, `auth`, `privacy` | Settings, the stored token, and the content policy |
 
