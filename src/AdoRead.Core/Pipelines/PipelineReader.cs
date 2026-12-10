@@ -20,7 +20,7 @@ public sealed class PipelineReader(
 {
     public const int MaxDefinitionsPerPullRequest = 20;
     public const int MaxBuildsScanned = 200;
-    public const int MaxFailedTasksWithLogs = 10;
+    public const int MaxTasksWithLogs = 10;
     private const int MaxParallelBuilds = 4;
 
     /// <summary>The categories that can change a pull-request or build document.</summary>
@@ -86,7 +86,7 @@ public sealed class PipelineReader(
                 pullRequest.MergeCommitId,
                 headMatch,
                 pullRequest.Links.Browser,
-                reads.Select(read => read.Document).ToArray());
+                reads.Select(read => read.Document with { Steps = null }).ToArray());
             SearchError[] errors = reads.SelectMany(read => read.Errors).ToArray();
             return CreateEnvelope<PullRequestPipelinesDocument>(
                 PipelineKinds.PullRequest,
@@ -124,7 +124,7 @@ public sealed class PipelineReader(
                 return CreateEnvelope<PipelineRunDocument>(PipelineKinds.Run, query, "notFound", [], [], RunCategories);
             }
 
-            PipelineRunRead read = await ReadRunAsync(query.Project, build, query.LogLines, cancellationToken);
+            PipelineRunRead read = await ReadRunAsync(query.Project, build, query.LogLines, query.Step, cancellationToken);
             return CreateEnvelope<PipelineRunDocument>(
                 PipelineKinds.Run,
                 query,
@@ -161,6 +161,24 @@ public sealed class PipelineReader(
                 query.BuildId,
                 "test runs",
                 errors) ?? [];
+            if (query.TestRunId is { } testRunId)
+            {
+                testRuns = testRuns.Where(run => run.Id == testRunId).ToArray();
+                if (testRuns.Count == 0 && errors.Count == 0)
+                {
+                    return Failure<PipelineTestResultDocument>(
+                        PipelineKinds.Tests,
+                        query,
+                        new SearchError(
+                            "command",
+                            query.Project,
+                            "testRunNotFound",
+                            $"Build {query.BuildId} has no test run {testRunId}.",
+                            false),
+                        status: "notFound");
+                }
+            }
+
             bool failedOnly = string.Equals(query.Outcome, "failed", StringComparison.Ordinal);
             var results = new List<PipelineTestResultDocument>();
             var masker = new SecretMasker();
@@ -173,7 +191,7 @@ public sealed class PipelineReader(
                 }
 
                 IReadOnlyList<SourceTestResult>? page = await Attempt(
-                    () => pipelines.GetTestResultsAsync(query.Project, run.Id, failedOnly, budget, cancellationToken),
+                    () => pipelines.GetTestResultsAsync(query.Project, run.Id, failedOnly, query.Skip, budget, cancellationToken),
                     query.Project,
                     query.BuildId,
                     "test results",
@@ -249,7 +267,7 @@ public sealed class PipelineReader(
         await concurrency.WaitAsync(cancellationToken);
         try
         {
-            return await ReadRunAsync(project, build, logLines, cancellationToken);
+            return await ReadRunAsync(project, build, logLines, step: null, cancellationToken);
         }
         finally
         {
@@ -261,6 +279,7 @@ public sealed class PipelineReader(
         string project,
         SourceBuild build,
         int logLines,
+        string? step,
         CancellationToken cancellationToken)
     {
         var errors = new List<SearchError>();
@@ -283,7 +302,7 @@ public sealed class PipelineReader(
             errors,
             cancellationToken);
         IReadOnlyList<PipelineLogTailDocument> logTails = privacy.Allows(PrivacyCategory.Logs)
-            ? await ReadLogTailsAsync(project, build.Id, timeline, logLines, errors, cancellationToken)
+            ? await ReadLogTailsAsync(project, build.Id, LogTailRecords(timeline, step, project, errors), logLines, errors, cancellationToken)
             : [];
         var evidence = new PipelineRunEvidence(
             build,
@@ -313,7 +332,7 @@ public sealed class PipelineReader(
             }
 
             IReadOnlyList<SourceTestResult>? page = await Attempt(
-                () => pipelines.GetTestResultsAsync(project, run.Id, failedOnly: true, budget, cancellationToken),
+                () => pipelines.GetTestResultsAsync(project, run.Id, failedOnly: true, skip: 0, budget, cancellationToken),
                 project,
                 buildId,
                 "failed tests",
@@ -324,11 +343,35 @@ public sealed class PipelineReader(
         return failed;
     }
 
-    /// <summary>The last <paramref name="logLines"/> lines of the first failed tasks, using the line count from the build log list.</summary>
+    /// <summary>
+    /// The records whose log tails a run returns: the steps named <paramref name="step"/> whatever their result,
+    /// or else the first failed tasks. A name that no record with a log has becomes an error.
+    /// </summary>
+    private static IReadOnlyList<SourceTimelineRecord> LogTailRecords(
+        SourceTimeline timeline,
+        string? step,
+        string project,
+        List<SearchError> errors)
+    {
+        if (step is null)
+        {
+            return PipelineDiagnosis.FailedTasksWithLogs(PipelineDiagnosis.FailedRecords(timeline));
+        }
+
+        IReadOnlyList<SourceTimelineRecord> named = PipelineDiagnosis.NamedRecordsWithLogs(timeline, step);
+        if (named.Count == 0)
+        {
+            errors.Add(new SearchError("command", project, "stepNotFound", "No step with a log has this name.", false));
+        }
+
+        return named;
+    }
+
+    /// <summary>The last <paramref name="logLines"/> lines of each record's log, using the line count from the build log list.</summary>
     private async Task<IReadOnlyList<PipelineLogTailDocument>> ReadLogTailsAsync(
         string project,
         int buildId,
-        SourceTimeline timeline,
+        IReadOnlyList<SourceTimelineRecord> records,
         int logLines,
         List<SearchError> errors,
         CancellationToken cancellationToken)
@@ -345,8 +388,7 @@ public sealed class PipelineReader(
         }
 
         var tails = new List<PipelineLogTailDocument>();
-        foreach (SourceTimelineRecord task in PipelineDiagnosis.FailedTasksWithLogs(PipelineDiagnosis.FailedRecords(timeline))
-                     .Take(MaxFailedTasksWithLogs))
+        foreach (SourceTimelineRecord task in records.Take(MaxTasksWithLogs))
         {
             SourceBuildLog? log = logs.FirstOrDefault(candidate => candidate.Id == task.LogId);
             if (log is null || log.LineCount is not > 0)

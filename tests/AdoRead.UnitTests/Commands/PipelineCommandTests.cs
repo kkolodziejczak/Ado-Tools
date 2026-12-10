@@ -115,6 +115,50 @@ public sealed class PipelineCommandTests
         Assert.Equal("invalidTop", FirstError(output).GetProperty("code").GetString());
     }
 
+    [Theory]
+    [InlineData(new[] { "--skip", "10" }, "skipNeedsTestRun")]
+    [InlineData(new[] { "--test-run", "7001", "--skip", "-1" }, "invalidSkip")]
+    [InlineData(new[] { "--test-run", "0" }, "invalidTestRunId")]
+    public async Task Tests_PagingOptionsAreCheckedBeforeASession(string[] options, string code)
+    {
+        var (exitCode, output, factory) = await InvokeAsync(
+            ["pipeline", "test", "list", "--run", "300", "--project", "Payments", .. options, "--compact"]);
+
+        Assert.Equal(ExitCodes.InvalidInputOrConfiguration, exitCode);
+        Assert.Equal(code, FirstError(output).GetProperty("code").GetString());
+        Assert.Equal(0, factory.Created);
+    }
+
+    [Fact]
+    public async Task Tests_TestRunAndSkipReachTheQuery()
+    {
+        var pipelines = new FakePipelineSource
+        {
+            Builds = { [300] = Build(300) },
+            TestRuns = { [300] = [new SourceTestRun(7001, "Unit", 1, 0, 0, 0, 1)] }
+        };
+
+        var (_, output, _) = await InvokeAsync(
+            ["pipeline", "test", "list", "--run", "300", "--project", "Payments", "--test-run", "7001", "--skip", "1000", "--compact"],
+            pipelines);
+
+        JsonElement query = output.RootElement.GetProperty("query");
+        Assert.Equal(7001, query.GetProperty("testRunId").GetInt32());
+        Assert.Equal(1000, query.GetProperty("skip").GetInt32());
+    }
+
+    [Fact]
+    public async Task Run_StepReachesTheQuery()
+    {
+        var pipelines = new FakePipelineSource { Builds = { [300] = Build(300) } };
+
+        var (_, output, _) = await InvokeAsync(
+            ["pipeline", "run", "show", "300", "--project", "Payments", "--step", "dotnet Unit Test", "--compact"],
+            pipelines);
+
+        Assert.Equal("dotnet Unit Test", output.RootElement.GetProperty("query").GetProperty("step").GetString());
+    }
+
     [Fact]
     public async Task Run_WithoutAStoredPolicyRefusesBeforeOpeningASession()
     {

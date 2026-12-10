@@ -31,11 +31,15 @@ public interface IPipelineSource
 
     Task<IReadOnlyList<SourceTestRun>> GetTestRunsAsync(string project, int buildId, CancellationToken cancellationToken);
 
-    /// <summary>Returns at most <paramref name="maxCount"/> results of one test run, failed results only when asked.</summary>
+    /// <summary>
+    /// Returns at most <paramref name="maxCount"/> results of one test run after the first <paramref name="skip"/>,
+    /// failed results only when asked.
+    /// </summary>
     Task<IReadOnlyList<SourceTestResult>> GetTestResultsAsync(
         string project,
         int testRunId,
         bool failedOnly,
+        int skip,
         int maxCount,
         CancellationToken cancellationToken);
 }
@@ -60,7 +64,7 @@ public sealed record SourceTimeline(IReadOnlyList<SourceTimelineRecord> Records)
     public static SourceTimeline Empty { get; } = new([]);
 }
 
-/// <summary>One entry of a build timeline: a stage, job, task or other operation.</summary>
+/// <summary>One entry of a build timeline: a stage, job, task or other operation, with its parent and run time.</summary>
 public sealed record SourceTimelineRecord(
     Guid Id,
     string? RecordType,
@@ -71,7 +75,10 @@ public sealed record SourceTimelineRecord(
     int? WarningCount,
     int? LogId,
     string? WorkerName,
-    IReadOnlyList<SourceIssue> Issues);
+    IReadOnlyList<SourceIssue> Issues,
+    Guid? ParentId = null,
+    DateTimeOffset? StartedAtUtc = null,
+    DateTimeOffset? FinishedAtUtc = null);
 
 public sealed record SourceIssue(
     string? Type,
@@ -88,7 +95,9 @@ public sealed record SourceTestRun(
     int? Passed,
     int? NotApplicable,
     int? Incomplete,
-    int? Unanalyzed);
+    int? Unanalyzed,
+    DateTimeOffset? StartedAtUtc = null,
+    DateTimeOffset? FinishedAtUtc = null);
 
 public sealed record SourceTestResult(
     int TestRunId,

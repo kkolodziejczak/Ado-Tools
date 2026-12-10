@@ -24,7 +24,7 @@ internal sealed class FakePipelineSource : IPipelineSource
 
     public List<string> Calls { get; } = [];
 
-    public List<(int TestRunId, bool FailedOnly, int MaxCount)> TestResultRequests { get; } = [];
+    public List<(int TestRunId, bool FailedOnly, int Skip, int MaxCount)> TestResultRequests { get; } = [];
 
     public Task<IReadOnlyList<SourceBuild>> GetPullRequestBuildsAsync(
         string project,
@@ -79,11 +79,12 @@ internal sealed class FakePipelineSource : IPipelineSource
         string project,
         int testRunId,
         bool failedOnly,
+        int skip,
         int maxCount,
         CancellationToken cancellationToken)
     {
         Calls.Add($"testResults:{testRunId}");
-        TestResultRequests.Add((testRunId, failedOnly, maxCount));
+        TestResultRequests.Add((testRunId, failedOnly, skip, maxCount));
         if (UnreadableTestRuns.Contains(testRunId))
         {
             return Task.FromException<IReadOnlyList<SourceTestResult>>(new PipelineSourceException(
@@ -98,6 +99,6 @@ internal sealed class FakePipelineSource : IPipelineSource
             results = results.Where(result => result.Outcome == "Failed");
         }
 
-        return Task.FromResult<IReadOnlyList<SourceTestResult>>(results.Take(maxCount).ToArray());
+        return Task.FromResult<IReadOnlyList<SourceTestResult>>(results.Skip(skip).Take(maxCount).ToArray());
     }
 }
