@@ -26,6 +26,10 @@ public interface IWorkItemTrackingClient
     /// <summary>The project's field definitions; used to tell rich-text fields from plain ones.</summary>
     Task<IReadOnlyList<WorkItemField2>> GetFieldsAsync(string project, CancellationToken cancellationToken);
 
+    /// <summary>The project's work-item types with their states, fields and transitions.</summary>
+    Task<IReadOnlyList<WorkItemType>> GetWorkItemTypesAsync(string project, CancellationToken cancellationToken) =>
+        throw new NotSupportedException();
+
     Task<CommentList> GetCommentsAsync(
         string project,
         int workItemId,
@@ -101,6 +105,9 @@ public sealed class SdkWorkItemTrackingClient(WorkItemTrackingHttpClient client)
 
     public async Task<IReadOnlyList<WorkItemField2>> GetFieldsAsync(string project, CancellationToken cancellationToken) =>
         await client.GetWorkItemFieldsAsync(project, expand: null, userState: null, cancellationToken);
+
+    public async Task<IReadOnlyList<WorkItemType>> GetWorkItemTypesAsync(string project, CancellationToken cancellationToken) =>
+        await client.GetWorkItemTypesAsync(project, userState: null, cancellationToken);
 
     public Task<CommentList> GetCommentsAsync(
         string project,

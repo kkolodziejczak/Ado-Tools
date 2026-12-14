@@ -56,11 +56,72 @@ public static class WorkItemModule
             cancellationToken));
         Command list = CreateListCommand(names, services);
         target.Subcommands.Add(list);
+        Command typeList = CreateTypeListCommand(names, services);
+        target.Subcommands.Add(new Command("type", "Work-item types a project can create.") { Subcommands = { typeList } });
         return new Dictionary<Command, string>
         {
             [command] = "workItemSearch",
-            [list] = WorkItemListReader.ListKind
+            [list] = WorkItemListReader.ListKind,
+            [typeList] = TypeKind
         };
+    }
+
+    private const string TypeKind = "workItemTypeSearch";
+
+    private static Command CreateTypeListCommand(ToolCommandNames names, CommandServices services)
+    {
+        var context = new ReadCommandContext(services, names.Root);
+        Option<string?> configOption = ReadCommandContext.CreateConfigOption();
+        Option<string?> projectOption = ReadCommandContext.CreateProjectOption();
+        var fullOption = new Option<bool>("--full")
+        {
+            Description = "Add each type's states, fields and allowed state transitions."
+        };
+        var privacyOptions = new PrivacyRequestOptions();
+        var command = new Command("list", "List the work-item types a project can create, such as Bug, User Story or a custom type.");
+        command.Options.Add(configOption);
+        command.Options.Add(projectOption);
+        command.Options.Add(fullOption);
+        privacyOptions.AddTo(command);
+        command.SetAction(async (parseResult, cancellationToken) => await context.RunAsync(
+            TypeKind,
+            parseResult.GetValue(configOption),
+            parseResult.GetValue(services.CompactOption),
+            privacyOptions.Read(parseResult),
+            async (session, configuration, privacy, token) =>
+            {
+                string project = context.RequireProject(parseResult.GetValue(projectOption), configuration);
+                bool full = parseResult.GetValue(fullOption);
+                var query = new WorkItemTypeQuery(configuration.OrganizationUrl, project, full);
+                SearchEnvelope<WorkItemTypeDocument> envelope;
+                try
+                {
+                    IReadOnlyList<WorkItemTypeDocument> types = await session.WorkItems.GetTypesAsync(project, token);
+                    envelope = new SearchEnvelope<WorkItemTypeDocument>(
+                        "1.0",
+                        TypeKind,
+                        types.Count > 0 ? "success" : "notFound",
+                        query,
+                        services.TimeProvider.GetUtcNow(),
+                        [.. types.OrderBy(type => type.Name, StringComparer.OrdinalIgnoreCase).Select(type => full ? type : type.Short())],
+                        []);
+                }
+                catch (WorkItemSourceException exception)
+                {
+                    envelope = new SearchEnvelope<WorkItemTypeDocument>(
+                        "1.0",
+                        TypeKind,
+                        exception.Code == "notFound" ? "notFound" : "error",
+                        query,
+                        services.TimeProvider.GetUtcNow(),
+                        [],
+                        [new SearchError("azureDevOps", project, exception.Code, exception.Message, exception.Transient)]);
+                }
+
+                return PrivacyEnvelopes.Describe(envelope, privacy, []);
+            },
+            cancellationToken));
+        return command;
     }
 
     private const int DefaultTop = 50;
