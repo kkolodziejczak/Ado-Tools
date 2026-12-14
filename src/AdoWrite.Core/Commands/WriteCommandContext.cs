@@ -9,6 +9,7 @@ using AdoWrite.Approval;
 using AdoWrite.AzureDevOps;
 using AdoWrite.Comments;
 using AdoWrite.Reviews;
+using AdoWrite.WorkItems;
 
 namespace AdoWrite.Commands;
 
@@ -26,6 +27,9 @@ internal sealed class WriteCommandContext(
     ToolCommandNames names)
 {
     private readonly string _loginCommand = names.Root.Invocation("auth login");
+
+    /// <summary>What the person approved, when this run is the approval window's post; null otherwise.</summary>
+    public ApprovedPlan? Plan => approval.Plan;
 
     /// <summary>A comment command: the target is resolved first, then the draft is read and checked.</summary>
     public Task<int> RunAsync(
@@ -50,8 +54,8 @@ internal sealed class WriteCommandContext(
                 return new WriteTarget<PostedCommentDocument>(
                     target.Reference,
                     target.Query,
-                    async (session, organizationUrl, requestToken) =>
-                        new WriteOutcome<PostedCommentDocument>([await target.PostAsync(session, organizationUrl, draft, requestToken)]),
+                    async (session, configuration, requestToken) =>
+                        new WriteOutcome<PostedCommentDocument>([await target.PostAsync(session, configuration.OrganizationUrl, draft, requestToken)]),
                     draft.DryRun,
                     draft.Body,
                     draft.Attachments);
@@ -112,7 +116,7 @@ internal sealed class WriteCommandContext(
             using var requestTimeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
             requestTimeout.CancelAfter(configuration.RequestTimeout);
             await using IAdoWriteSession session = sessionFactory.Create(configuration.OrganizationUrl, pat);
-            WriteOutcome<TDocument> outcome = await target.WriteAsync(session, configuration.OrganizationUrl, requestTimeout.Token);
+            WriteOutcome<TDocument> outcome = await target.WriteAsync(session, configuration, requestTimeout.Token);
             cancellationToken.ThrowIfCancellationRequested();
             var envelope = new SearchEnvelope<TDocument>(
                 "1.0",
@@ -232,6 +236,8 @@ internal sealed class WriteCommandContext(
         ReviewKinds.PullRequestRequeue or ReviewKinds.PullRequestVote => "Code (Read & write)",
         CreateKinds.PullRequestCreate => "Code (Read & write), plus Identity (Read) to add reviewers by mail address",
         ThreadKinds.PullRequestResolve or ThreadKinds.PullRequestUnresolve => "Code (Read & write), plus Identity (Read) to mention people by mail address",
+        WorkItemKinds.WorkItemCreate => "Work Items (Read & write), plus Identity (Read) to assign people by mail address and Code (Read) to link pull requests",
+        WorkItemKinds.WorkItemUpdate => "Work Items (Read & write)",
         _ => throw new ArgumentOutOfRangeException(nameof(kind), kind, "Unknown write command.")
     };
 
@@ -255,14 +261,14 @@ internal sealed class WriteCommandContext(
 
 /// <summary>
 /// What a write command acts on: the parsed reference, the query echoed in the envelope, and the write
-/// itself. <see cref="IsPreview"/> marks a dry run, which never waits for approval; <see cref="Body"/> is
+/// itself, which gets the loaded configuration. <see cref="IsPreview"/> marks a dry run, which never waits for approval; <see cref="Body"/> is
 /// the text read from <c>--body</c> or <c>--body-file</c>, which a write waiting for approval keeps, and
 /// <see cref="Attachments"/> the files it uploads.
 /// </summary>
 internal sealed record WriteTarget<TDocument>(
     AdoReference Reference,
     object Query,
-    Func<IAdoWriteSession, Uri, CancellationToken, Task<WriteOutcome<TDocument>>> WriteAsync,
+    Func<IAdoWriteSession, AdoReadConfiguration, CancellationToken, Task<WriteOutcome<TDocument>>> WriteAsync,
     bool IsPreview,
     string? Body = null,
     IReadOnlyList<CommentAttachment>? Attachments = null);

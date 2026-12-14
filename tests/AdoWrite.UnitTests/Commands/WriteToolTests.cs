@@ -30,7 +30,7 @@ public sealed class WriteToolTests
     public static TheoryData<string, string[]> SliceCommands => new()
     {
         { "pr", ["auth", "comment", "config", "create", "reply", "requeue", "resolve", "unresolve", "vote"] },
-        { "work-item", ["auth", "comment", "config"] },
+        { "work-item", ["auth", "comment", "config", "create"] },
     };
 
     [Fact]
@@ -45,7 +45,7 @@ public sealed class WriteToolTests
     [MemberData(nameof(SliceCommands))]
     public void Slice_MountsItsCommandsOnTheExecutable(string feature, string[] expected)
     {
-        CommandModule module = feature == "pr" ? PullRequestWriteModule.Create(_factory, WriteApproval.Granted) : WorkItemCommentModule.Create(_factory, WriteApproval.Granted);
+        CommandModule module = feature == "pr" ? PullRequestWriteModule.Create(_factory, WriteApproval.Granted) : WorkItemWriteModule.Create(_factory, WriteApproval.Granted);
 
         RootCommand root = Composition().CreateSlice($"ado-write-{feature}", module).RootCommand;
 
@@ -365,7 +365,7 @@ public sealed class WriteToolTests
     private CommandApplication Umbrella(ScriptedTerminalInput? terminal = null) =>
         Composition(terminal).CreateUmbrella(
             "ado-write",
-            [PullRequestWriteModule.Create(_factory, WriteApproval.Granted), WorkItemCommentModule.Create(_factory, WriteApproval.Granted)]);
+            [PullRequestWriteModule.Create(_factory, WriteApproval.Granted), WorkItemWriteModule.Create(_factory, WriteApproval.Granted)]);
 
     private ToolComposition Composition(ScriptedTerminalInput? terminal = null) =>
         new(

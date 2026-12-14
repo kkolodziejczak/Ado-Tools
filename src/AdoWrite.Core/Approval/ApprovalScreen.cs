@@ -3,6 +3,7 @@ using System.Text;
 using System.Text.Json;
 using AdoWrite.Comments;
 using AdoWrite.Reviews;
+using AdoWrite.WorkItems;
 
 namespace AdoWrite.Approval;
 
@@ -141,6 +142,7 @@ public static class ApprovalScreen
             ReviewKinds.PullRequestRequeue => $"PR {target} · requeue builds",
             CreateKinds.PullRequestCreate => "New pull request",
             CommentKinds.WorkItemComment => $"Work item {target} · comment",
+            WorkItemKinds.WorkItemCreate => $"New work item · {request.Option("--type")}",
             _ => request.Kind
         };
     }
@@ -188,7 +190,8 @@ public static class ApprovalScreen
     private static string? ResolvedId(JsonElement envelope) =>
         envelope.TryGetProperty("results", out JsonElement results) && results.ValueKind == JsonValueKind.Array
             ? results.EnumerateArray()
-                .Select(result => (result.TryGetProperty("targetId", out JsonElement id) || result.TryGetProperty("pullRequestId", out id)) && id.ValueKind == JsonValueKind.Number
+                .Select(result => (result.TryGetProperty("targetId", out JsonElement id) || result.TryGetProperty("pullRequestId", out id) || result.TryGetProperty("workItemId", out id))
+                    && id.ValueKind == JsonValueKind.Number
                     ? id.GetRawText()
                     : null)
                 .FirstOrDefault(id => id is not null)

@@ -9,6 +9,12 @@ using Microsoft.TeamFoundation.Policy.WebApi;
 using Microsoft.TeamFoundation.SourceControl.WebApi;
 using Newtonsoft.Json.Linq;
 using Microsoft.VisualStudio.Services.WebApi;
+using Microsoft.VisualStudio.Services.WebApi.Patch.Json;
+using FieldType = Microsoft.TeamFoundation.WorkItemTracking.WebApi.Models.FieldType;
+using WorkItem = Microsoft.TeamFoundation.WorkItemTracking.WebApi.Models.WorkItem;
+using WorkItemField2 = Microsoft.TeamFoundation.WorkItemTracking.WebApi.Models.WorkItemField2;
+using WorkItemType = Microsoft.TeamFoundation.WorkItemTracking.WebApi.Models.WorkItemType;
+using WorkItemTypeFieldInstance = Microsoft.TeamFoundation.WorkItemTracking.WebApi.Models.WorkItemTypeFieldInstance;
 
 namespace AdoWrite.UnitTests;
 
@@ -484,8 +490,113 @@ internal sealed class FakePullRequestCreateClient : IPullRequestCreateClient
     }
 }
 
+/// <summary>
+/// A project with a Bug (Repro Steps), a Task (Description) and a custom Defect, a few fields, sprints and
+/// work items, recording every create and update it is asked for.
+/// </summary>
+internal sealed class FakeWorkItemEditClient : IWorkItemEditClient
+{
+    public const int CreatedId = 900;
+
+    public Dictionary<string, WorkItemType> Types { get; } = new(StringComparer.OrdinalIgnoreCase)
+    {
+        ["Bug"] = Type("Bug", "System.Title", "System.Description", "Microsoft.VSTS.TCM.ReproSteps", "Microsoft.VSTS.Common.Priority", "Custom.Notes", "Custom.Reviewer"),
+        ["Task"] = Type("Task", "System.Title", "System.Description", "Microsoft.VSTS.Scheduling.RemainingWork", "Microsoft.VSTS.Common.Priority", "System.CreatedDate"),
+        ["Defect"] = Type("Defect", "System.Title", "System.Description", "Custom.Severity", "Custom.Due", "Custom.Blocking")
+    };
+
+    public List<WorkItemField2> Fields { get; } =
+    [
+        new() { ReferenceName = "Microsoft.VSTS.Common.Priority", Type = FieldType.Integer },
+        new() { ReferenceName = "Microsoft.VSTS.Scheduling.RemainingWork", Type = FieldType.Double },
+        new() { ReferenceName = "Custom.Notes", Type = FieldType.Html },
+        new() { ReferenceName = "Custom.Reviewer", Type = FieldType.Identity },
+        new() { ReferenceName = "Custom.Severity", Type = FieldType.String },
+        new() { ReferenceName = "Custom.Due", Type = FieldType.DateTime },
+        new() { ReferenceName = "Custom.Blocking", Type = FieldType.Boolean },
+        new() { ReferenceName = "System.CreatedDate", Type = FieldType.DateTime, ReadOnly = true },
+        new() { ReferenceName = "Custom.Unused", Type = FieldType.String }
+    ];
+
+    public List<string> Iterations { get; } = [Fabricated.Project, $"{Fabricated.Project}\\Sprint 12", $"{Fabricated.Project}\\Release 2\\Sprint 12", $"{Fabricated.Project}\\Sprint 13"];
+
+    /// <summary>Existing work items by ID, with their fields.</summary>
+    public Dictionary<int, WorkItem> Items { get; } = [];
+
+    /// <summary>What the WIQL lookup returns, regardless of the query.</summary>
+    public List<int> QueryIds { get; } = [];
+
+    public List<string> Queries { get; } = [];
+
+    public List<(string Project, string Type, JsonPatchDocument Patch, bool ValidateOnly)> Creates { get; } = [];
+
+    public List<(int Id, JsonPatchDocument Patch, bool ValidateOnly)> Updates { get; } = [];
+
+    public Exception? SaveFailure { get; set; }
+
+    /// <summary>Whether a created item keeps the body it was sent, so the marker survives.</summary>
+    public bool KeepsBody { get; set; } = true;
+
+    public static WorkItemType Type(string name, params string[] fields) =>
+        new() { Name = name, FieldInstances = [.. fields.Select(field => new WorkItemTypeFieldInstance { ReferenceName = field })] };
+
+    public static WorkItem Item(int id, params (string Field, object Value)[] fields) =>
+        new() { Id = id, Rev = 3, Url = $"https://dev.azure.com/fabricated/_apis/wit/workItems/{id}", Fields = fields.ToDictionary(field => field.Field, field => field.Value) };
+
+    public Task<WorkItemType> GetTypeAsync(string project, string type, CancellationToken cancellationToken) =>
+        Types.TryGetValue(type, out WorkItemType? found) ? Task.FromResult(found) : throw Fabricated.NotFound();
+
+    public Task<IReadOnlyList<WorkItemField2>> GetFieldsAsync(string project, CancellationToken cancellationToken) =>
+        Task.FromResult<IReadOnlyList<WorkItemField2>>(Fields);
+
+    public Task<IReadOnlyList<string>> GetIterationPathsAsync(string project, CancellationToken cancellationToken) =>
+        Task.FromResult<IReadOnlyList<string>>(Iterations);
+
+    public Task<IReadOnlyList<int>> QueryAsync(string project, string wiql, CancellationToken cancellationToken)
+    {
+        Queries.Add(wiql);
+        return Task.FromResult<IReadOnlyList<int>>([.. QueryIds]);
+    }
+
+    public Task<IReadOnlyList<WorkItem>> GetWorkItemsAsync(IReadOnlyList<int> ids, IReadOnlyList<string> fields, CancellationToken cancellationToken) =>
+        Task.FromResult<IReadOnlyList<WorkItem>>([.. ids.Where(Items.ContainsKey).Select(id => Items[id])]);
+
+    public Task<WorkItem> GetWorkItemAsync(int id, CancellationToken cancellationToken) =>
+        Items.TryGetValue(id, out WorkItem? item) ? Task.FromResult(item) : throw Fabricated.NotFound();
+
+    public Task<WorkItem> CreateAsync(string project, string type, JsonPatchDocument patch, bool validateOnly, CancellationToken cancellationToken)
+    {
+        Creates.Add((project, type, patch, validateOnly));
+        if (SaveFailure is not null)
+        {
+            throw SaveFailure;
+        }
+
+        Dictionary<string, object> fields = patch
+            .Where(operation => operation.Path.StartsWith("/fields/", StringComparison.Ordinal) && (KeepsBody || !operation.Path.EndsWith("Description", StringComparison.Ordinal)))
+            .ToDictionary(operation => operation.Path["/fields/".Length..], operation => operation.Value);
+        return Task.FromResult(new WorkItem { Id = validateOnly ? null : CreatedId, Rev = 1, Fields = fields });
+    }
+
+    public Task<WorkItem> UpdateAsync(int id, JsonPatchDocument patch, bool validateOnly, CancellationToken cancellationToken)
+    {
+        Updates.Add((id, patch, validateOnly));
+        if (SaveFailure is not null)
+        {
+            throw SaveFailure;
+        }
+
+        WorkItem item = Items[id];
+        return Task.FromResult(new WorkItem { Id = id, Rev = validateOnly ? item.Rev : item.Rev + 1, Fields = item.Fields });
+    }
+}
+
 internal sealed class FakeWriteSession : IAdoWriteSession
 {
+    public FakeWorkItemEditClient FakeWorkItemEdits { get; } = new();
+
+    public IWorkItemEditClient WorkItemEdits => FakeWorkItemEdits;
+
     public FakePullRequestCommentClient FakePullRequests { get; } = new();
 
     public FakeWorkItemCommentClient FakeWorkItems { get; } = new();
@@ -553,11 +664,14 @@ internal sealed class FixedConfigurationStore : IConfigurationStore
 
     public Uri Organization { get; set; } = Fabricated.Organization;
 
+    public string? DefaultProject { get; set; }
+
     public Task<AdoReadConfiguration> LoadAsync(string? overridePath, CancellationToken cancellationToken) =>
         Task.FromResult(AdoReadConfiguration.Create(
             Organization,
             AdoReadConfiguration.DefaultRequestTimeoutSeconds,
-            AdoReadConfiguration.DefaultMaxParallelProjects));
+            AdoReadConfiguration.DefaultMaxParallelProjects,
+            DefaultProject));
 
     public Task SaveAsync(string? overridePath, AdoReadConfiguration configuration, bool overwrite, CancellationToken cancellationToken) =>
         throw new NotSupportedException();

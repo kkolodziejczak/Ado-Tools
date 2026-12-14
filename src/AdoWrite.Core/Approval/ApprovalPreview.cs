@@ -9,15 +9,15 @@ namespace AdoWrite.Approval;
 /// </summary>
 public static class ApprovalPreview
 {
-    /// <summary>Everything the write sends: title, repository, reviewers, lines, mentions, attachments, vote, status, builds and text.</summary>
+    /// <summary>Everything the write sends: title, repository, reviewers, a new work item's fields, lines, mentions, attachments, vote, status, state, builds and text.</summary>
     public static IReadOnlyList<string> Lines(JsonElement envelope)
     {
         var lines = new List<string>();
         foreach (JsonElement result in Results(envelope))
         {
-            if (String(result, "title") is { } title)
+            if (String(result, "sourceRefName") is not null)
             {
-                lines.Add($"Title: {title}");
+                lines.Add($"Title: {String(result, "title")}");
                 lines.Add($"Repository: {String(result, "project")}/{String(result, "repository")}  {Branch(String(result, "sourceRefName"))} → {Branch(String(result, "targetRefName"))}");
                 if (Bool(result, "isDraft"))
                 {
@@ -25,7 +25,12 @@ public static class ApprovalPreview
                 }
 
                 AddList(lines, "Reviewers", result, "reviewers", PersonName);
-                AddList(lines, "Work items", result, "workItems", item => item.ValueKind == JsonValueKind.Number ? item.GetInt32().ToString(CultureInfo.InvariantCulture) : null);
+                AddList(lines, "Work items", result, "workItems", Number);
+            }
+
+            if (String(result, "bodyField") is { } bodyField)
+            {
+                AddNewWorkItem(lines, result, bodyField);
             }
 
             if (String(result, "previousVote") is { } previousVote)
@@ -103,6 +108,53 @@ public static class ApprovalPreview
             : $"The write ended with status {String(envelope, "status")}.";
     }
 
+    /// <summary>Every field a new work item is created with; the body follows as its text.</summary>
+    private static void AddNewWorkItem(List<string> lines, JsonElement result, string bodyField)
+    {
+        if (String(result, "outcome") == "existing")
+        {
+            lines.Add($"Already created as work item {Int(result, "workItemId")} (existing), so it is not created again");
+        }
+
+        lines.Add($"{String(result, "type")}: {String(result, "title")}");
+        lines.Add($"Project: {String(result, "project")}");
+        AddText(lines, "Area", result, "areaPath");
+        AddText(lines, "Sprint", result, "iterationPath");
+        AddText(lines, "State", result, "state");
+        if (result.TryGetProperty("assignedTo", out JsonElement assignee) && assignee.ValueKind == JsonValueKind.Object)
+        {
+            lines.Add($"Assigned to: {PersonName(assignee)}");
+        }
+
+        AddList(lines, "Tags", result, "tags", tag => tag.GetString());
+        if (Int(result, "parentId") is { } parent)
+        {
+            lines.Add($"Parent: work item {parent}");
+        }
+
+        AddList(lines, "Pull requests", result, "pullRequests", Number);
+        if (result.TryGetProperty("fields", out JsonElement fields) && fields.ValueKind == JsonValueKind.Object)
+        {
+            foreach (JsonProperty field in fields.EnumerateObject())
+            {
+                lines.Add($"{field.Name}: {field.Value.GetString()}");
+            }
+        }
+
+        lines.Add($"Body goes to: {bodyField}");
+    }
+
+    private static void AddText(List<string> lines, string label, JsonElement element, string name)
+    {
+        if (String(element, name) is { } value)
+        {
+            lines.Add($"{label}: {value}");
+        }
+    }
+
+    private static string? Number(JsonElement item) =>
+        item.ValueKind == JsonValueKind.Number ? item.GetInt32().ToString(CultureInfo.InvariantCulture) : null;
+
     private static void AddComment(List<string> lines, JsonElement comment)
     {
         if (String(comment, "outcome") == "duplicate")
@@ -158,7 +210,7 @@ public static class ApprovalPreview
 
     /// <summary>Where a new pull request goes, for the line next to the keys; null for other writes.</summary>
     public static string? Destination(JsonElement envelope) =>
-        Results(envelope).FirstOrDefault(result => String(result, "title") is not null) is { ValueKind: JsonValueKind.Object } created
+        Results(envelope).FirstOrDefault(result => String(result, "sourceRefName") is not null) is { ValueKind: JsonValueKind.Object } created
             ? $"{String(created, "project")}/{String(created, "repository")}  {Branch(String(created, "sourceRefName"))} → {Branch(String(created, "targetRefName"))}"
             : null;
 

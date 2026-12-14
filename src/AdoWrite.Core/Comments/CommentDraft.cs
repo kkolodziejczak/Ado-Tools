@@ -1,6 +1,4 @@
 using System.Globalization;
-using System.Security.Cryptography;
-using System.Text;
 using System.Text.RegularExpressions;
 
 namespace AdoWrite.Comments;
@@ -101,14 +99,11 @@ public sealed partial record CommentDraft(
         IEnumerable<string> files = Attachments.Count == 0
             ? []
             : Attachments.Select(file => $"{file.Name}|{file.Sha256}").Prepend($"files:{Attachments.Count}");
-        IEnumerable<string> parts = target.Select(part => part?.ToString() ?? string.Empty)
+        return CommentMarker.Hash(target.Select(part => part?.ToString() ?? string.Empty)
             .Append(Mentions.Count.ToString(CultureInfo.InvariantCulture))
             .Concat(Mentions.Select(mention => mention.ToLowerInvariant()))
             .Concat(files)
-            .Append(Body);
-        string identity = string.Concat(parts.Select(part => $"{part.Length}:{part}"));
-        byte[] hash = SHA256.HashData(Encoding.UTF8.GetBytes(identity));
-        return Convert.ToHexStringLower(hash)[..16];
+            .Append(Body));
     }
 
     /// <summary>Drops blank lines around the text and trailing spaces, but keeps the first line's indentation, which Markdown can need.</summary>

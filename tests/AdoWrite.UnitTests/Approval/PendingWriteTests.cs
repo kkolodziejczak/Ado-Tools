@@ -587,7 +587,7 @@ public sealed class PendingWriteTests : IDisposable
                 credentialVault: _vault,
                 toolKind: ToolKind.Write,
                 tokenOwners: new FakeTokenOwners())
-            .CreateUmbrella("ado-write", [PullRequestWriteModule.Create(_factory, approval), WorkItemCommentModule.Create(_factory, approval)])
+            .CreateUmbrella("ado-write", [PullRequestWriteModule.Create(_factory, approval), WorkItemWriteModule.Create(_factory, approval)])
             .InvokeAsync([.. args, "--compact"], cancellationToken);
     }
 

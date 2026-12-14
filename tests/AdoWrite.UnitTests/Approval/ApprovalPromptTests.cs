@@ -310,6 +310,29 @@ public sealed class ApprovalPromptTests : IDisposable
     }
 
     [Fact]
+    public async Task NewWorkItem_ShowsEveryFieldAndTheBodyThenCreatesItOnce()
+    {
+        string id = await Save(
+            "work-item", "create", "--project", Fabricated.Project, "--type", "Bug", "--title", "Login fails", "--body", "Open the app",
+            "--tag", "payments", "--field", "Microsoft.VSTS.Common.Priority=2");
+        var console = new ScriptedConsole(ConsoleKey.Enter);
+
+        await Prompt(console, id);
+
+        string read = console.Screens[1];
+        Assert.Contains("New work item · Bug", read);
+        Assert.Contains("Bug: Login fails", read);
+        Assert.Contains("Tags: payments", read);
+        Assert.Contains("Microsoft.VSTS.Common.Priority: 2", read);
+        Assert.Contains("Body goes to: Microsoft.VSTS.TCM.ReproSteps", read);
+        Assert.Contains("Open the app", read);
+        Assert.DoesNotContain("ado-write:", read);
+        Assert.DoesNotContain("Repository:", read);
+        Assert.Single(_session.FakeWorkItemEdits.Creates, create => !create.ValidateOnly);
+        Assert.Contains("Done: created · ", console.LastScreen);
+    }
+
+    [Fact]
     public async Task ExistingPullRequest_ThatIsGoneBeforeThePost_IsNotCreated()
     {
         _session.FakeCreation.Active.Add(new GitPullRequest
@@ -614,7 +637,7 @@ public sealed class ApprovalPromptTests : IDisposable
     {
         var window = new RecordingWindow();
         int exitCode = await Composition(new StringWriter())
-            .CreateUmbrella("ado-write", [PullRequestWriteModule.Create(_factory, WriteApproval.Required(_pending, window)), WorkItemCommentModule.Create(_factory, WriteApproval.Required(_pending, window))])
+            .CreateUmbrella("ado-write", [PullRequestWriteModule.Create(_factory, WriteApproval.Required(_pending, window)), WorkItemWriteModule.Create(_factory, WriteApproval.Required(_pending, window))])
             .InvokeAsync([.. args, "--compact"], CancellationToken.None);
         Assert.Equal(ExitCodes.Success, exitCode);
         return window.Id!;

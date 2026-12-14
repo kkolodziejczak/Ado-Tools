@@ -16,7 +16,8 @@ public interface IPeopleDirectory
     Task<Person?> GetAsync(Guid id, CancellationToken cancellationToken);
 }
 
-public sealed record Person(Guid Id, string DisplayName);
+/// <summary>A person. <see cref="Account"/> is the sign-in name, usually the mail address, that a work item's identity fields take; null when Azure DevOps doesn't say.</summary>
+public sealed record Person(Guid Id, string DisplayName, string? Account = null);
 
 public sealed class SdkPeopleDirectory(VssConnection connection, IdentityHttpClient identities) : IPeopleDirectory
 {
@@ -24,7 +25,8 @@ public sealed class SdkPeopleDirectory(VssConnection connection, IdentityHttpCli
     {
         await connection.ConnectAsync(cancellationToken);
         Identity identity = connection.AuthorizedIdentity;
-        return new Person(identity.Id, identity.DisplayName);
+        string? account = identity.Properties.TryGetValue("Account", out object? value) ? value as string : null;
+        return new Person(identity.Id, identity.DisplayName, string.IsNullOrWhiteSpace(account) ? null : account);
     }
 
     public async Task<IReadOnlyList<Person>> FindAsync(string value, CancellationToken cancellationToken)
