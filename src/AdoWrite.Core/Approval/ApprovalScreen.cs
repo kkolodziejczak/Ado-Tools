@@ -143,6 +143,7 @@ public static class ApprovalScreen
             CreateKinds.PullRequestCreate => "New pull request",
             CommentKinds.WorkItemComment => $"Work item {target} · comment",
             WorkItemKinds.WorkItemCreate => $"New work item · {request.Option("--type")}",
+            WorkItemKinds.WorkItemUpdate => $"Work item {target} · state {request.Option("--state")}",
             _ => request.Kind
         };
     }

@@ -333,6 +333,44 @@ public sealed class ApprovalPromptTests : IDisposable
     }
 
     [Fact]
+    public async Task StateChange_ShowsTheMoveThenSendsItAtTheRevisionShown()
+    {
+        _session.FakeWorkItemEdits.Items[Fabricated.WorkItemId] = Commands.WorkItemUpdateToolTests.BugIn("New");
+        string id = await Save("work-item", "update", "7", "--state", "Closed", "--reason", "Fixed");
+        var console = new ScriptedConsole(ConsoleKey.Enter);
+
+        await Prompt(console, id);
+
+        string read = console.Screens[1];
+        Assert.Contains("Work item 7 · state Closed", read);
+        Assert.Contains("Bug 7: Login fails", read);
+        Assert.Contains("State: New → Closed (reason: Fixed)", read);
+        var sent = _session.FakeWorkItemEdits.Updates.Single(update => !update.ValidateOnly);
+        Assert.Equal(3, sent.Patch.Single(operation => operation.Path == "/rev").Value);
+        Assert.Contains("Done: updated · ", console.LastScreen);
+    }
+
+    [Fact]
+    public async Task StateChange_ToAnItemEditedAfterItWasShown_IsNotSent()
+    {
+        _session.FakeWorkItemEdits.Items[Fabricated.WorkItemId] = Commands.WorkItemUpdateToolTests.BugIn("New");
+        string id = await Save("work-item", "update", "7", "--state", "Closed");
+        _factory.BeforeSession = session =>
+        {
+            if (session == 3)
+            {
+                _session.FakeWorkItemEdits.Items[Fabricated.WorkItemId].Rev = 4;
+            }
+        };
+        var console = new ScriptedConsole(ConsoleKey.Enter);
+
+        await Prompt(console, id);
+
+        Assert.DoesNotContain(_session.FakeWorkItemEdits.Updates, update => !update.ValidateOnly);
+        Assert.Contains("workItemChanged", console.LastScreen);
+    }
+
+    [Fact]
     public async Task ExistingPullRequest_ThatIsGoneBeforeThePost_IsNotCreated()
     {
         _session.FakeCreation.Active.Add(new GitPullRequest

@@ -41,7 +41,8 @@ public sealed class ApprovalRules
         ["pr unresolve"] = ThreadKinds.PullRequestUnresolve,
         ["pr vote"] = ReviewKinds.PullRequestVote,
         ["work-item comment"] = CommentKinds.WorkItemComment,
-        ["work-item create"] = WorkItemKinds.WorkItemCreate
+        ["work-item create"] = WorkItemKinds.WorkItemCreate,
+        ["work-item update"] = WorkItemKinds.WorkItemUpdate
     };
 
     /// <summary>The name of the write command whose JSON kind is <paramref name="kind"/>, such as <c>pr comment</c>.</summary>

@@ -9,6 +9,13 @@ public static class WorkItemKinds
     public const string WorkItemUpdate = "workItemUpdate";
 }
 
+internal static class WorkItemLinks
+{
+    /// <summary>Where the work item opens in the browser.</summary>
+    public static Uri Browser(Uri organizationUrl, string project, int id) =>
+        new(organizationUrl, $"{Uri.EscapeDataString(project)}/_workitems/edit/{id}");
+}
+
 public static class WorkItemOutcomes
 {
     public const string Created = "created";

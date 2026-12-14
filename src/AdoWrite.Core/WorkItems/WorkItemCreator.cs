@@ -102,7 +102,7 @@ internal sealed class WorkItemCreator(
             fields.ToDictionary(field => field.ReferenceName, field => field.Shown, StringComparer.Ordinal),
             bodyField,
             key,
-            dryRun || saved.Id is not { } id ? null : BrowserUrl(request.Project, id),
+            dryRun || saved.Id is not { } id ? null : WorkItemLinks.Browser(organizationUrl, request.Project, id),
             author.DisplayName,
             MarkerKept: dryRun ? null : CommentMarker.Marks(FieldText(saved, bodyField), key),
             Text: dryRun ? body : null);
@@ -180,7 +180,7 @@ internal sealed class WorkItemCreator(
             new Dictionary<string, string>(),
             bodyField,
             key,
-            item.Id is { } id ? BrowserUrl(request.Project, id) : null,
+            item.Id is { } id ? WorkItemLinks.Browser(organizationUrl, request.Project, id) : null,
             author.DisplayName,
             Notice: "A work item of yours with the same type, title and key already exists, so none was created. It was left as it is; "
                 + "pass a new --key to create another.");
@@ -394,7 +394,4 @@ internal sealed class WorkItemCreator(
 
     internal static string? FieldText(WorkItem item, string field) =>
         item.Fields?.TryGetValue(field, out object? value) == true ? value?.ToString() : null;
-
-    private Uri BrowserUrl(string project, int id) =>
-        new(organizationUrl, $"{Uri.EscapeDataString(project)}/_workitems/edit/{id}");
 }

@@ -1,4 +1,5 @@
 using System.CommandLine;
+using System.Text.Json.Serialization;
 using AdoRead.Commands;
 using AdoRead.Commands.Shared;
 using AdoWrite.Approval;
@@ -9,8 +10,8 @@ using AdoWrite.WorkItems;
 namespace AdoWrite.Commands;
 
 /// <summary>
-/// Work-item writes: <c>create</c> creates a work item of any type the project has, and <c>comment</c>
-/// adds one Markdown comment to a work item's discussion.
+/// Work-item writes: <c>create</c> creates a work item of any type the project has, <c>update</c> moves
+/// one to another state, and <c>comment</c> adds one Markdown comment to its discussion.
 /// </summary>
 public static class WorkItemWriteModule
 {
@@ -18,21 +19,75 @@ public static class WorkItemWriteModule
 
     public static CommandModule Create(IAdoWriteSessionFactory sessionFactory, WriteApproval approval) => new(
         "work-item",
-        "Create a work item, or comment in a work item's discussion.",
+        "Create a work item, move one to another state, or comment in its discussion.",
         (target, names, services) => Configure(target, new WriteCommandContext(services, sessionFactory, approval, names)));
 
     private static IReadOnlyDictionary<Command, string> Configure(Command target, WriteCommandContext context)
     {
         Command create = CreateCreateCommand(context);
+        Command update = CreateUpdateCommand(context);
         Command comment = CreateCommentCommand(context);
         target.Subcommands.Add(create);
+        target.Subcommands.Add(update);
         target.Subcommands.Add(comment);
         return new Dictionary<Command, string>
         {
             [create] = WorkItemKinds.WorkItemCreate,
+            [update] = WorkItemKinds.WorkItemUpdate,
             [comment] = CommentKinds.WorkItemComment
         };
     }
+
+    private static Command CreateUpdateCommand(WriteCommandContext context)
+    {
+        Argument<string> reference = CreateReferenceArgument();
+        var state = new Option<string?>("--state") { Description = "The state to move the work item to, such as Active or Closed. 'ado-read work-item type list --full' shows each type's states." };
+        var reason = new Option<string?>("--reason") { Description = "Reason for the move. Defaults to the reason the process gives it." };
+        var dryRun = new Option<bool>("--dry-run") { Description = "Let Azure DevOps check the move against its rules and show the current and new state, without changing anything." };
+        Option<string?> config = ReadCommandContext.CreateConfigOption();
+        var command = new Command(
+            "update",
+            "Move a work item to another state. An item already in that state is left alone, and one changed by someone else meanwhile is not overwritten.");
+        command.Arguments.Add(reference);
+        command.Options.Add(state);
+        command.Options.Add(reason);
+        command.Options.Add(dryRun);
+        command.Options.Add(config);
+        command.SetAction((parseResult, cancellationToken) => context.RunAsync(
+            WorkItemKinds.WorkItemUpdate,
+            parseResult,
+            config,
+            _ =>
+            {
+                AdoReference workItem = ParseReference(parseResult.GetValue(reference));
+                string stateName = Clean(parseResult.GetValue(state))
+                    ?? throw WriteException.Rejected("stateRequired", "--state must name the state to move the work item to.");
+                string? reasonText = Clean(parseResult.GetValue(reason));
+                bool preview = parseResult.GetValue(dryRun);
+                int? approvedRevision = preview ? null : context.Plan?.Revision;
+                return Task.FromResult(new WriteTarget<UpdatedWorkItemDocument>(
+                    workItem,
+                    new WorkItemUpdateQuery(workItem.Id, stateName, reasonText),
+                    async (session, configuration, token) =>
+                        new WriteOutcome<UpdatedWorkItemDocument>(
+                        [
+                            await new WorkItemStateChanger(session.WorkItemEdits, session.People, configuration.OrganizationUrl)
+                                .ChangeAsync(workItem.Id, stateName, reasonText, approvedRevision, preview, token)
+                        ]),
+                    preview));
+            },
+            cancellationToken));
+        return command;
+    }
+
+    private static Argument<string> CreateReferenceArgument() => new("id-or-url")
+    {
+        Description = "Positive work-item ID or Azure DevOps work-item URL."
+    };
+
+    private static AdoReference ParseReference(string? value) =>
+        AdoReferenceParser.ParseWorkItem(value)
+        ?? throw WriteException.Rejected("invalidWorkItemId", "The work-item reference must be a positive integer or an Azure DevOps work-item URL.");
 
     private static Command CreateCreateCommand(WriteCommandContext context)
     {
@@ -172,10 +227,7 @@ public static class WorkItemWriteModule
 
     private static Command CreateCommentCommand(WriteCommandContext context)
     {
-        var reference = new Argument<string>("id-or-url")
-        {
-            Description = "Positive work-item ID or Azure DevOps work-item URL."
-        };
+        Argument<string> reference = CreateReferenceArgument();
         var options = new CommentOptions();
         var command = new Command("comment", "Add a comment to a work item's discussion.");
         command.Arguments.Add(reference);
@@ -186,10 +238,7 @@ public static class WorkItemWriteModule
             options,
             () =>
             {
-                AdoReference workItem = AdoReferenceParser.ParseWorkItem(parseResult.GetValue(reference))
-                    ?? throw WriteException.Rejected(
-                        "invalidWorkItemId",
-                        "The work-item reference must be a positive integer or an Azure DevOps work-item URL.");
+                AdoReference workItem = ParseReference(parseResult.GetValue(reference));
                 return new CommentTarget(
                     workItem,
                     new CommentQuery(workItem.Id),
@@ -203,3 +252,8 @@ public static class WorkItemWriteModule
 }
 
 internal sealed record WorkItemCreateQuery(string? Project, string Type, string Title);
+
+internal sealed record WorkItemUpdateQuery(
+    int Id,
+    string State,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Reason);

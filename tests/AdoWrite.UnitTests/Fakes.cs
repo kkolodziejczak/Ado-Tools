@@ -14,6 +14,7 @@ using FieldType = Microsoft.TeamFoundation.WorkItemTracking.WebApi.Models.FieldT
 using WorkItem = Microsoft.TeamFoundation.WorkItemTracking.WebApi.Models.WorkItem;
 using WorkItemField2 = Microsoft.TeamFoundation.WorkItemTracking.WebApi.Models.WorkItemField2;
 using WorkItemType = Microsoft.TeamFoundation.WorkItemTracking.WebApi.Models.WorkItemType;
+using WorkItemStateColor = Microsoft.TeamFoundation.WorkItemTracking.WebApi.Models.WorkItemStateColor;
 using WorkItemTypeFieldInstance = Microsoft.TeamFoundation.WorkItemTracking.WebApi.Models.WorkItemTypeFieldInstance;
 
 namespace AdoWrite.UnitTests;
@@ -538,7 +539,12 @@ internal sealed class FakeWorkItemEditClient : IWorkItemEditClient
     public bool KeepsBody { get; set; } = true;
 
     public static WorkItemType Type(string name, params string[] fields) =>
-        new() { Name = name, FieldInstances = [.. fields.Select(field => new WorkItemTypeFieldInstance { ReferenceName = field })] };
+        new()
+        {
+            Name = name,
+            FieldInstances = [.. fields.Select(field => new WorkItemTypeFieldInstance { ReferenceName = field })],
+            States = [new WorkItemStateColor { Name = "New" }, new WorkItemStateColor { Name = "Active" }, new WorkItemStateColor { Name = "Closed" }]
+        };
 
     public static WorkItem Item(int id, params (string Field, object Value)[] fields) =>
         new() { Id = id, Rev = 3, Url = $"https://dev.azure.com/fabricated/_apis/wit/workItems/{id}", Fields = fields.ToDictionary(field => field.Field, field => field.Value) };

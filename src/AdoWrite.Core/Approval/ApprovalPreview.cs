@@ -38,6 +38,12 @@ public static class ApprovalPreview
                 lines.Add($"Vote: {previousVote} → {String(result, "vote")}");
             }
 
+            if (String(result, "previousState") is { } previousState)
+            {
+                lines.Add($"{String(result, "type")} {Int(result, "workItemId")}: {String(result, "title")}");
+                lines.Add($"State: {previousState} → {String(result, "state")}" + (String(result, "reason") is { } reason ? $" (reason: {reason})" : string.Empty));
+            }
+
             if (String(result, "previousStatus") is { } previousStatus)
             {
                 lines.Add($"Thread status: {previousStatus} → {String(result, "status")}");
