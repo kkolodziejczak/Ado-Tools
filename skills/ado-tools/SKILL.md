@@ -1,6 +1,6 @@
 ---
 name: ado-tools
-description: Read and write Azure DevOps with the ado-read and ado-write command-line tools - pull requests and review threads, work items, pipeline and build failures, sprints and Wiki pages; post comments and replies, resolve threads, requeue builds, vote, open pull requests. Use when the user gives a dev.azure.com or visualstudio.com URL or a pull-request or work-item ID, or asks to review a PR, answer review comments, find why a PR build failed, triage or refine work items, check the sprint, or look something up in the Wiki.
+description: Read and write Azure DevOps with the ado-read and ado-write command-line tools - pull requests and review threads, work items, pipeline and build failures, sprints and Wiki pages; post comments and replies, resolve threads, requeue builds, vote, open pull requests, create work items and change their state. Use when the user gives a dev.azure.com or visualstudio.com URL or a pull-request or work-item ID, or asks to review a PR, answer review comments, find why a PR build failed, triage, refine or file work items (bugs, tasks, defects), check the sprint, or look something up in the Wiki.
 ---
 
 # Azure DevOps with Ado-Tools
@@ -67,7 +67,7 @@ Errors you cannot fix yourself: `configurationNotFound` (the user runs `auth log
 3. `ado-write` posts as the user. Post only what the user asked you to post. "Review this pull request" is not a request to comment: give your findings in the chat and offer to post them. A standing instruction ("post each refinement round") counts as asking. `--dry-run` returns the exact `text`, if you want to check it first.
 4. Add `--agent "<your name and model>"` to everything you post, so readers see that an agent wrote it.
 5. Every write waits for the user's approval. It returns `status: "pendingApproval"` and `results[0].approvalId`: the user reads it in the approval window the command opened for that write, and posts or cancels it. Where no window can open, the write fails with `approvalWindowUnavailable`; tell the user. A command the machine's administrator denied fails with `writeDenied`: tell the user, and don't look for another way to post it. Don't say it was posted. Tell the user it waits for them, and carry on. Before you rely on it, check with `ado-read` (`pr show`, `work-item show`) whether it was posted. Never run `approval open` yourself: it needs the user's keyboard. A command the administrator allows returns `status: "success"`: it was posted.
-6. After a write that was posted, read `results[0].outcome` and give the user the `url`. If a comment, reply, resolve or unresolve ends with `timeout`, `networkError` or `serviceUnavailable`, run the identical command again: it finds the earlier post instead of posting twice. `pr requeue --evaluation <id>` is different: run again after its build finished, it queues another build, so check with `--dry-run` first.
+6. After a write that was posted, read `results[0].outcome` and give the user the `url`. If a comment, reply, resolve, unresolve, `work-item create` or `work-item update` ends with `timeout`, `networkError` or `serviceUnavailable`, run the identical command again: it finds the earlier post or item instead of making it twice. `pr requeue --evaluation <id>` is different: run again after its build finished, it queues another build, so check with `--dry-run` first.
 
 ## 5. Workflows
 
@@ -103,6 +103,7 @@ Errors you cannot fix yourself: `configurationNotFound` (the user runs `auth log
 2. Read each one: `ado-read work-item show <id> --compact`. Use `description.plainText`, `acceptanceCriteria.plainText`, `comments[]` (`id`, `createdByUniqueName`, `plainText`), `relations[]` and `customFields`.
 3. Tell the user what is missing or unclear. To ask in the work item, when the user wants that: `ado-write work-item comment <id> --body-file <file> --agent "<you>" --mention <mail>`.
 4. To pick up the answers later, run step 2 again: the answers are the comments with a higher `id` than the `commentId` your post returned.
+5. To move an item along, when the user asks: `ado-write work-item update <id> --state <state>`. To file a bug or defect found while refining, see "Create a work item or change its state".
 
 ### Find the current sprint
 
@@ -123,6 +124,16 @@ Errors you cannot fix yourself: `configurationNotFound` (the user runs `auth log
 1. Pull request: `ado-write pr comment <id-or-url> --body <text> --agent "<you>"`. Work item: `ado-write work-item comment <id-or-url> --body <text> --agent "<you>"`. Use `--body-file <file>` for more than a line.
 2. Not sure about the wording or the target? Run it with `--dry-run` first and show the user `results[0].text`.
 3. `status` is `pendingApproval`: tell the user the comment waits in its approval window. Once they posted it, `ado-read` shows it. When the administrator allows comments, `status` is `success` and `outcome` is `created`, or `duplicate` when the same comment was already there; give the user the `url`.
+
+### Create a work item or change its state
+
+Only when the user asks for it.
+
+1. Find the exact type name: `ado-read work-item type list --project <name> --compact` (custom types such as a Defect are listed too). `--full` adds each type's `fields` (with `alwaysRequired`), `states` and `transitions`.
+2. Create it: `ado-write work-item create --type <type> --title <text> --body-file <file> --agent "<you>"`. Under a user story: `--parent <story-id>`. Link a pull request: `--pr <id-or-url>`. Other fields: `--field <reference-name>=<value>`, for example `--field Microsoft.VSTS.Common.Priority=2`. A Bug's body goes to Repro Steps; `results[0].bodyField` says where it went.
+3. Run it with `--dry-run` first: Azure DevOps checks the whole item. `workItemRefused` carries the reason, such as a required field; add it with `--field` and try again.
+4. `outcome` `existing` means you created the same item before; it is returned, not created again.
+5. Move an item to another state: `ado-write work-item update <id-or-url> --state <state>` (`--reason <text>` optional). `stateNotFound` lists the type's states. `workItemChanged` means someone edited it meanwhile: read it again with `work-item show` before you retry.
 
 ### Find pull requests
 

@@ -1,6 +1,6 @@
 # ado-read-work-item
 
-Reads Azure DevOps work items and returns them as JSON, for people and AI agents: its fields (custom fields too), its description and acceptance criteria, relations, comments and links. If you ask for them, it also downloads the images in the work item, so a vision-capable agent can check screenshots. It also lists the work items that match filters (tag, assignee, state, area, type) or your own WIQL query. It only reads; it never edits a work item.
+Reads Azure DevOps work items and returns them as JSON, for people and AI agents: its fields (custom fields too), its description and acceptance criteria, relations, comments and links. If you ask for them, it also downloads the images in the work item, so a vision-capable agent can check screenshots. It also lists the work items that match filters (tag, assignee, state, area, type) or your own WIQL query, and the work-item types a project can create, with their fields and states. It only reads; it never edits a work item.
 
 Part of [Ado-Tools](https://github.com/kkolodziejczak/Ado-Tools), a set of Azure DevOps tools for agents. Install only the tools you need, or use `ado-read` to get every read feature in one tool.
 
@@ -38,6 +38,7 @@ Withheld fields come back as `null` or empty. `privacy show` shows what is allow
 | --- | --- |
 | `show <id-or-url> [--download-images <empty-directory>]` | The work item; with `--download-images`, also its PNG, JPEG and WebP images, saved to that directory |
 | `list [--tag] [--assignee me\|none\|<name>] [--state] [--area] [--type] [--project] [--top] [--full]` | The matching work items, newest change first: short entries, or with `--full` the `show` document of each |
+| `type list [--project] [--full]` | The project's work-item types, such as Bug or a custom Defect; with `--full`, their states, fields and allowed state changes |
 | `list --wiql <query> [--top] [--full]` | The same, for your own flat WIQL query |
 | `project list`, `team list` | The projects and teams you can access |
 | `config`, `auth`, `privacy` | Settings, the stored token, and the content policy |

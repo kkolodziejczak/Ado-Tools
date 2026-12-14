@@ -1,6 +1,6 @@
 # Getting started
 
-This repository ships six read-only .NET tools that retrieve Azure DevOps work-item, pull-request, pipeline, Wiki, and sprint context as stable JSON for humans and AI agents, and three write tools that open pull requests, post comments, resolve threads, requeue pull-request builds and vote on your behalf. The read tools never edit Azure DevOps, vote, reply to reviews, or write credentials to files or output. They never retrieve arbitrary repository content: only one selected Wiki-backed Markdown file may be read through the exact Wiki Git-path handoff. The write tools open pull requests, add comments (a work-item discussion comment, a pull-request thread, general or attached to lines, or a reply in a pull-request thread, optionally with uploaded files), resolve and reopen pull-request threads, requeue a pull request's build policies, and set your vote on a pull request. Files attached to a work-item comment are also added to the work item's Attachments; apart from that, the write tools never edit or delete comments, complete pull requests, or change any other field (see [Writing comments](writing.md#writing-comments), [Creating pull requests](writing.md#creating-pull-requests), [Resolving and reopening threads](writing.md#resolving-and-reopening-threads) and [Requeueing builds and voting](writing.md#requeueing-builds-and-voting)).
+This repository ships six read-only .NET tools that retrieve Azure DevOps work-item, pull-request, pipeline, Wiki, and sprint context as stable JSON for humans and AI agents, and three write tools that open pull requests, create work items and change their state, post comments, resolve threads, requeue pull-request builds and vote on your behalf. The read tools never edit Azure DevOps, vote, reply to reviews, or write credentials to files or output. They never retrieve arbitrary repository content: only one selected Wiki-backed Markdown file may be read through the exact Wiki Git-path handoff. The write tools open pull requests, create work items and move them to another state, add comments (a work-item discussion comment, a pull-request thread, general or attached to lines, or a reply in a pull-request thread, optionally with uploaded files), resolve and reopen pull-request threads, requeue a pull request's build policies, and set your vote on a pull request. Files attached to a work-item comment are also added to the work item's Attachments; apart from that and a state change, the write tools never edit or delete comments, complete pull requests, or change a field of an existing work item (see [Writing comments](writing.md#writing-comments), [Creating pull requests](writing.md#creating-pull-requests), [Creating work items](writing.md#creating-work-items), [Changing a work item's state](writing.md#changing-a-work-items-state), [Resolving and reopening threads](writing.md#resolving-and-reopening-threads) and [Requeueing builds and voting](writing.md#requeueing-builds-and-voting)).
 
 ## Tools
 
@@ -10,9 +10,9 @@ Every tool's package ID is also its command, so `dotnet tool install --global ad
 
 | Package ID and command | Commands |
 | --- | --- |
-| `ado-read` | `config`, `auth`, `privacy`, `project list`, `team list`, `pr show <id-or-url>`, `pr list`, `work-item show <id-or-url>`, `work-item list`, `wiki list`, `wiki page list\|show\|search`, `sprint list\|show`, `pipeline run list --pr <id-or-url>`, `pipeline run show <id-or-url>`, `pipeline test list --run <id-or-url>` |
+| `ado-read` | `config`, `auth`, `privacy`, `project list`, `team list`, `pr show <id-or-url>`, `pr list`, `work-item show <id-or-url>`, `work-item list`, `work-item type list`, `wiki list`, `wiki page list\|show\|search`, `sprint list\|show`, `pipeline run list --pr <id-or-url>`, `pipeline run show <id-or-url>`, `pipeline test list --run <id-or-url>` |
 | `ado-read-pr` | `show <id-or-url>`, `list [filters]`, `config`, `auth`, `privacy`, `project list`, `team list` |
-| `ado-read-work-item` | `show <id-or-url> [--download-images]`, `list [filters \| --wiql]`, `config`, `auth`, `privacy`, `project list`, `team list` |
+| `ado-read-work-item` | `show <id-or-url> [--download-images]`, `list [filters \| --wiql]`, `type list`, `config`, `auth`, `privacy`, `project list`, `team list` |
 | `ado-read-wiki` | `list`, `page list\|show\|search`, `config`, `auth`, `privacy`, `project list`, `team list` |
 | `ado-read-sprint` | `list`, `show`, `config`, `auth`, `privacy`, `project list`, `team list` |
 | `ado-read-pipeline` | `run list --pr <id-or-url>`, `run show <id-or-url>`, `test list --run <id-or-url>`, `config`, `auth`, `privacy`, `project list`, `team list` |
@@ -21,9 +21,9 @@ The write tools are separate packages, so installing a read tool never gives an 
 
 | Package ID and command | Commands |
 | --- | --- |
-| `ado-write` | `config`, `auth`, `approval open <id>`, `pr create\|comment\|reply\|resolve\|unresolve\|requeue\|vote`, `work-item comment` |
+| `ado-write` | `config`, `auth`, `approval open <id>`, `pr create\|comment\|reply\|resolve\|unresolve\|requeue\|vote`, `work-item create\|update\|comment` |
 | `ado-write-pr` | `create`, `comment <id-or-url>`, `reply <id-or-url>`, `resolve <id-or-url>`, `unresolve <id-or-url>`, `requeue <id-or-url>`, `vote <id-or-url>`, `approval open <id>`, `config`, `auth` |
-| `ado-write-work-item` | `comment <id-or-url>`, `approval open <id>`, `config`, `auth` |
+| `ado-write-work-item` | `create`, `update <id-or-url>`, `comment <id-or-url>`, `approval open <id>`, `config`, `auth` |
 
 In a slice tool the feature name moves into the executable, so `ado-read-wiki page show <url>`, `ado-read-sprint show` and `ado-read-pipeline run list --pr <url>` are the paths there. Commands of another feature are rejected with `invalidArguments`. All examples below use the umbrella `ado-read` paths.
 
@@ -31,7 +31,7 @@ In a slice tool the feature name moves into the executable, so `ado-read-wiki pa
 
 - .NET SDK or runtime 10.0.
 - An Azure DevOps personal access token, stored by `auth login` in your operating system's credential vault (see below). Use only the minimum **Work Items (Read)**, **Code (Read)**, **Wiki (Read)**, **Build (Read)**, **Test Management (Read)**, and **Project and Team (Read)** scopes required for the commands you use. Wiki discovery, page lookup, and search need **Wiki (Read)**. **Code (Read)** is needed for pull-request lookups, and additionally for `wiki page show` when it follows a selected search hit to its exact Wiki-backed Git path. The pipeline commands need **Build (Read)**, **Test Management (Read)**, and **Code (Read)** (plus **Project and Team (Read)** for `pipeline run list --pr`). The sprint commands read iterations and team settings, which the **Work Items (Read)** scope covers.
-- For the write tools, the same token also needs **Work Items (Read & write)** for work-item comments, **Code (Read & write)** for pull-request creation, comments, replies, thread status changes, build requeues and votes, and **Identity (Read)** when mentioning people or adding reviewers by mail address. Every read and write tool uses one token per organization, so log in once with any of them.
+- For the write tools, the same token also needs **Work Items (Read & write)** for creating work items, changing their state and commenting on them, **Code (Read & write)** for pull-request creation, comments, replies, thread status changes, build requeues and votes, **Code (Read)** to link pull requests to a new work item, and **Identity (Read)** when mentioning people, adding reviewers or assigning people by mail address. Every read and write tool uses one token per organization, so log in once with any of them.
 - One configured Azure DevOps Services organization at `https://dev.azure.com/{organization}`. Azure DevOps Server is not supported.
 
 ## Install
@@ -160,6 +160,7 @@ ado-read privacy reset [--organization <url>] [--config <path>] [--compact]
 ado-read work-item show <id-or-url> [--download-images <empty-directory>] [--config <path>] [--compact]
 ado-read work-item list [--project <name>] [--tag <tag>]... [--assignee me|none|<name>] [--state <state>]... [--area <path>]... [--type <type>]... [--top <1..200>] [--full] [--config <path>] [--compact]
 ado-read work-item list --wiql <query> [--top <1..200>] [--full] [--config <path>] [--compact]
+ado-read work-item type list [--project <name-or-id>] [--full] [--config <path>] [--compact]
 ado-read pr show <id-or-url> [--config <path>] [--compact]
 ado-read pr list [--author me|<name>] [--reviewer me|<name> [--vote <vote>]] [--status active|completed|abandoned|all] [--repository <name-or-id>] [--project <name-or-id>] [--top <1..200>] [--full | --activity] [--config <path>] [--compact]
 ado-read pipeline run list --pr <id-or-url> [--project <name>] [--repository <name>] [--log-lines <1..500>] [--config <path>] [--compact]

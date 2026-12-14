@@ -19,7 +19,7 @@ public interface IWorkItemEditClient
     /// <summary>The IDs a flat WIQL query matches in the project.</summary>
     Task<IReadOnlyList<int>> QueryAsync(string project, string wiql, CancellationToken cancellationToken);
 
-    /// <summary>The named fields of each work item that still exists.</summary>
+    /// <summary>The named fields of each work item that still exists; deleted ones are left out.</summary>
     Task<IReadOnlyList<WorkItem>> GetWorkItemsAsync(IReadOnlyList<int> ids, IReadOnlyList<string> fields, CancellationToken cancellationToken);
 
     /// <summary>One work item with every field and its revision.</summary>
@@ -73,17 +73,27 @@ public sealed class SdkWorkItemEditClient(WorkItemTrackingHttpClient client) : I
         return (result.WorkItems ?? []).Select(reference => reference.Id).ToArray();
     }
 
-    public async Task<IReadOnlyList<WorkItem>> GetWorkItemsAsync(IReadOnlyList<int> ids, IReadOnlyList<string> fields, CancellationToken cancellationToken) =>
-        ids.Count == 0
-            ? []
-            : await client.GetWorkItemsAsync(
-                ids,
+    /// <summary>Azure DevOps rejects batches larger than this.</summary>
+    private const int WorkItemBatchSize = 200;
+
+    public async Task<IReadOnlyList<WorkItem>> GetWorkItemsAsync(IReadOnlyList<int> ids, IReadOnlyList<string> fields, CancellationToken cancellationToken)
+    {
+        var items = new List<WorkItem>(ids.Count);
+        foreach (int[] batch in ids.Chunk(WorkItemBatchSize))
+        {
+            // An item deleted since the query comes back as null.
+            items.AddRange((await client.GetWorkItemsAsync(
+                batch,
                 fields,
                 asOf: null,
                 expand: null,
                 errorPolicy: WorkItemErrorPolicy.Omit,
                 userState: null,
-                cancellationToken);
+                cancellationToken)).OfType<WorkItem>());
+        }
+
+        return items;
+    }
 
     public Task<WorkItem> GetWorkItemAsync(int id, CancellationToken cancellationToken) =>
         client.GetWorkItemAsync(id, fields: null, asOf: null, expand: null, userState: null, cancellationToken);

@@ -1,6 +1,6 @@
 # ado-write
 
-Lets an AI agent act in Azure DevOps on your behalf: it can open pull requests, comment on pull requests and work items, reply in pull-request threads, resolve and reopen them, requeue pull-request builds, and set your vote. With `--agent`, a comment or pull-request description ends with a visible footer naming the agent and you; without it, no footer is added. Retrying the same command never posts twice. It is the all-in-one write tool of [Ado-Tools](https://github.com/kkolodziejczak/Ado-Tools). By default every write waits until you approve it in a console window of its own, so the agent can't post on its own. Files attached to a work-item comment are added to the work item's Attachments; apart from that, it never edits or deletes comments, completes pull requests, or changes work-item fields.
+Lets an AI agent act in Azure DevOps on your behalf: it can open pull requests, create work items and move them to another state, comment on pull requests and work items, reply in pull-request threads, resolve and reopen them, requeue pull-request builds, and set your vote. With `--agent`, a comment, pull-request description or new work item ends with a visible footer naming the agent and you; without it, no footer is added. Retrying the same command never creates or posts twice. It is the all-in-one write tool of [Ado-Tools](https://github.com/kkolodziejczak/Ado-Tools). By default every write waits until you approve it in a console window of its own, so the agent can't post on its own. Files attached to a work-item comment are added to the work item's Attachments; apart from that and a state change, it never edits or deletes comments, completes pull requests, or changes an existing work item's fields.
 
 ## Install
 
@@ -16,7 +16,7 @@ Needs .NET 10.
 ado-write auth login
 ```
 
-The first `auth login` asks for your organization, saves your personal access token, offers a default project and team, and writes the configuration. Every Ado-Tools read and write tool uses the same token from your operating system's credential vault, so a tool you install later needs no login of its own (`ado-write auth login` does not ask for a privacy level; if you also use `ado-read`, set one with `ado-read privacy set`). For writing, the token needs only what you use: **Code (Read & write)** for pull requests, **Work Items (Read & write)** for work items, and **Identity (Read)** to mention people or add reviewers by mail address. Offering a default project at the first login also needs **Project and Team (Read)**; without it, login leaves the default unset and says so.
+The first `auth login` asks for your organization, saves your personal access token, offers a default project and team, and writes the configuration. Every Ado-Tools read and write tool uses the same token from your operating system's credential vault, so a tool you install later needs no login of its own (`ado-write auth login` does not ask for a privacy level; if you also use `ado-read`, set one with `ado-read privacy set`). For writing, the token needs only what you use: **Code (Read & write)** for pull requests, **Work Items (Read & write)** for work items, and **Identity (Read)** to mention, assign or add people as reviewers by mail address. Offering a default project at the first login also needs **Project and Team (Read)**; without it, login leaves the default unset and says so.
 
 ## Commands
 
@@ -27,6 +27,8 @@ The first `auth login` asks for your organization, saves your personal access to
 | `pr resolve\|unresolve` | Resolves a thread or makes it active again, after an optional reply | [`ado-write-pr`](https://www.nuget.org/packages/ado-write-pr) |
 | `pr requeue` | Requeues build policies | [`ado-write-pr`](https://www.nuget.org/packages/ado-write-pr) |
 | `pr vote` | Sets your vote | [`ado-write-pr`](https://www.nuget.org/packages/ado-write-pr) |
+| `work-item create` | Creates a work item of any type, or returns the one of yours with the same key | [`ado-write-work-item`](https://www.nuget.org/packages/ado-write-work-item) |
+| `work-item update` | Moves a work item to another state | [`ado-write-work-item`](https://www.nuget.org/packages/ado-write-work-item) |
 | `work-item comment` | Comments on a work item | [`ado-write-work-item`](https://www.nuget.org/packages/ado-write-work-item) |
 | `approval open <id>` | The approval window of one write; each write opens its own, so you don't type it | every write tool |
 | `config`, `auth` | Settings and the stored token | every write tool |
@@ -36,6 +38,7 @@ Every write command accepts `--dry-run`, which shows what would happen without c
 ```powershell
 ado-write pr comment 412 --body "Is this check still needed?" --agent "Claude Opus 5.5" --compact
 ado-write work-item comment 12345 --body "Which markets does the new limit apply to?" --agent "Claude Opus 5.5" --compact
+ado-write work-item create --type Bug --title "Card payment declined twice" --body-file repro.md --agent "Claude Opus 5.5" --compact
 ado-write pr requeue 412 --dry-run --compact
 ado-write pr vote 412 --vote approve --compact
 ```
@@ -69,5 +72,5 @@ Install steps and test prompts: [Agent skill and instructions](https://github.co
 
 ## Learn more
 
-- [Writing comments](https://github.com/kkolodziejczak/Ado-Tools/blob/master/docs/writing.md#writing-comments) · [Creating pull requests](https://github.com/kkolodziejczak/Ado-Tools/blob/master/docs/writing.md#creating-pull-requests) · [Resolving and reopening threads](https://github.com/kkolodziejczak/Ado-Tools/blob/master/docs/writing.md#resolving-and-reopening-threads) · [Requeueing builds and voting](https://github.com/kkolodziejczak/Ado-Tools/blob/master/docs/writing.md#requeueing-builds-and-voting)
+- [Writing comments](https://github.com/kkolodziejczak/Ado-Tools/blob/master/docs/writing.md#writing-comments) · [Creating pull requests](https://github.com/kkolodziejczak/Ado-Tools/blob/master/docs/writing.md#creating-pull-requests) · [Creating work items](https://github.com/kkolodziejczak/Ado-Tools/blob/master/docs/writing.md#creating-work-items) · [Changing a work item's state](https://github.com/kkolodziejczak/Ado-Tools/blob/master/docs/writing.md#changing-a-work-items-state) · [Resolving and reopening threads](https://github.com/kkolodziejczak/Ado-Tools/blob/master/docs/writing.md#resolving-and-reopening-threads) · [Requeueing builds and voting](https://github.com/kkolodziejczak/Ado-Tools/blob/master/docs/writing.md#requeueing-builds-and-voting)
 - [Authentication](https://github.com/kkolodziejczak/Ado-Tools/blob/master/docs/getting-started.md#configure-authentication-and-the-organization) · [JSON contract and exit codes](https://github.com/kkolodziejczak/Ado-Tools/blob/master/docs/json-contract.md) · [All tools](https://github.com/kkolodziejczak/Ado-Tools#tools)

@@ -67,6 +67,9 @@ internal sealed class WorkItemCreator(
         string bodyField = BodyFieldOf(type.Name, typeFields);
         Person author = await AzureDevOpsCall.RunAsync(() => people.GetSignedInUserAsync(cancellationToken), cancellationToken);
         string key = request.Key ?? KeyOf(request);
+
+        // Runs with one key take turns, so two identical runs started together can't both miss the other's item.
+        using IDisposable createLock = await PostLock.AcquireAsync(organizationUrl, $"work-item-create:{key}", cancellationToken);
         if (await FindExistingAsync(request, type.Name, bodyField, key, cancellationToken) is { } existing)
         {
             return Existing(existing, request, type.Name, bodyField, key, author);
@@ -81,11 +84,10 @@ internal sealed class WorkItemCreator(
         IReadOnlyList<string> pullRequestLinks = await PullRequestLinksAsync(request.PullRequests, cancellationToken);
         string body = Compose(request, author, key);
         JsonPatchDocument patch = Patch(request, bodyField, body, iteration, assignee?.Account, fields, parent, pullRequestLinks);
-
-        WorkItem saved = await SaveAsync(
-            () => client.CreateAsync(request.Project, type.Name, patch, validateOnly: request.DryRun, cancellationToken),
-            cancellationToken);
         bool dryRun = request.DryRun;
+        WorkItem saved = await SaveAsync(
+            () => client.CreateAsync(request.Project, type.Name, patch, validateOnly: dryRun, cancellationToken),
+            cancellationToken);
         return new CreatedWorkItemDocument(
             dryRun ? WorkItemOutcomes.Preview : WorkItemOutcomes.Created,
             dryRun ? null : saved.Id,
