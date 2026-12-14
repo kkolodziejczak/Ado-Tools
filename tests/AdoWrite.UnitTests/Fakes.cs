@@ -584,9 +584,13 @@ internal sealed class FakeWorkItemEditClient : IWorkItemEditClient
         return Task.FromResult(new WorkItem { Id = validateOnly ? null : CreatedId, Rev = 1, Fields = fields });
     }
 
+    /// <summary>Runs as Azure DevOps receives a save, before it answers: for example someone else's edit.</summary>
+    public Action? BeforeSave { get; set; }
+
     public Task<WorkItem> UpdateAsync(int id, JsonPatchDocument patch, bool validateOnly, CancellationToken cancellationToken)
     {
         Updates.Add((id, patch, validateOnly));
+        BeforeSave?.Invoke();
         if (SaveFailure is not null)
         {
             throw SaveFailure;

@@ -150,10 +150,10 @@ public static class WorkItemWriteModule
 
                 bool preview = parseResult.GetValue(dryRun);
                 IReadOnlyList<string> tags = ReadTags(parseResult.GetValue(tag) ?? []);
-                int? parentId = Clean(parseResult.GetValue(parent)) is { } parentText ? ParseWorkItem(parentText, "--parent") : null;
-                int[] pullRequests = [.. (parseResult.GetValue(pullRequest) ?? []).Select(ParsePullRequest).Distinct()];
+                AdoReference? parentReference = Clean(parseResult.GetValue(parent)) is { } parentText ? ParseWorkItem(parentText, "--parent") : null;
+                AdoReference[] pullRequestReferences = [.. (parseResult.GetValue(pullRequest) ?? []).Select(ParsePullRequest)];
                 IReadOnlyList<KeyValuePair<string, string>> fields = WorkItemFieldValues.Parse(parseResult.GetValue(field) ?? []);
-                string? agentName = Clean(parseResult.GetValue(agent));
+                string? agentName = CommentDraft.CheckAgent(Clean(parseResult.GetValue(agent)));
                 string? areaPath = Clean(parseResult.GetValue(area));
                 string? sprintName = Clean(parseResult.GetValue(sprint));
                 string? assigneeName = Clean(parseResult.GetValue(assignee));
@@ -175,8 +175,8 @@ public static class WorkItemWriteModule
                             sprintName,
                             assigneeName,
                             tags,
-                            parentId,
-                            pullRequests,
+                            parentReference?.Id,
+                            [.. pullRequestReferences.Select(reference => reference.Id).Distinct()],
                             fields,
                             stateName,
                             keyText,
@@ -186,7 +186,8 @@ public static class WorkItemWriteModule
                         return new WriteOutcome<CreatedWorkItemDocument>([created]);
                     },
                     preview,
-                    text);
+                    text,
+                    Links: [.. pullRequestReferences, .. parentReference is null ? Array.Empty<AdoReference>() : [parentReference]]);
             },
             cancellationToken));
         return command;
@@ -215,12 +216,12 @@ public static class WorkItemWriteModule
             : tags;
     }
 
-    private static int ParseWorkItem(string value, string option) =>
-        AdoReferenceParser.ParseWorkItem(value)?.Id
+    private static AdoReference ParseWorkItem(string value, string option) =>
+        AdoReferenceParser.ParseWorkItem(value)
         ?? throw WriteException.Rejected("invalidWorkItemId", $"{option} must be a positive work-item ID or an Azure DevOps work-item URL.");
 
-    private static int ParsePullRequest(string value) =>
-        AdoReferenceParser.ParsePullRequest(value)?.Id
+    private static AdoReference ParsePullRequest(string value) =>
+        AdoReferenceParser.ParsePullRequest(value)
         ?? throw WriteException.Rejected("invalidPullRequestId", "--pr must be a positive pull-request ID or an Azure DevOps pull-request URL.");
 
     private static string? Clean(string? value) => string.IsNullOrWhiteSpace(value) ? null : value.Trim();

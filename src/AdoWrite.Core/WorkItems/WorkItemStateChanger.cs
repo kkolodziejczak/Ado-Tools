@@ -68,6 +68,12 @@ internal sealed class WorkItemStateChanger(IWorkItemEditClient client, IPeopleDi
         {
             throw Changed(id);
         }
+        catch (WriteException exception) when (exception.Code == "workItemRefused")
+        {
+            // A failed revision test can come back as an ordinary refusal: a newer revision tells the two apart.
+            WorkItem now = await AzureDevOpsCall.RunAsync(() => client.GetWorkItemAsync(id, cancellationToken), cancellationToken);
+            throw now.Rev == revision ? exception : Changed(id);
+        }
 
         return dryRun ? Document(WorkItemOutcomes.Preview, revision) : Document(WorkItemOutcomes.Updated, saved.Rev ?? revision + 1);
     }

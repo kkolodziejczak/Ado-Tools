@@ -92,7 +92,7 @@ internal sealed class WriteCommandContext(
             AdoReadConfiguration configuration = await services.ConfigurationStore.LoadAsync(
                 parseResult.GetValue(config),
                 cancellationToken);
-            if (!target.Reference.IsFor(configuration.OrganizationUrl))
+            if (!target.Reference.IsFor(configuration.OrganizationUrl) || target.Links?.Any(link => !link.IsFor(configuration.OrganizationUrl)) == true)
             {
                 throw WriteException.Rejected(
                     "organizationMismatch",
@@ -263,7 +263,8 @@ internal sealed class WriteCommandContext(
 /// What a write command acts on: the parsed reference, the query echoed in the envelope, and the write
 /// itself, which gets the loaded configuration. <see cref="IsPreview"/> marks a dry run, which never waits for approval; <see cref="Body"/> is
 /// the text read from <c>--body</c> or <c>--body-file</c>, which a write waiting for approval keeps, and
-/// <see cref="Attachments"/> the files it uploads.
+/// <see cref="Attachments"/> the files it uploads. <see cref="Links"/> are other resources it names by ID or
+/// URL, such as a new work item's parent; like the target, each must be in the configured organization.
 /// </summary>
 internal sealed record WriteTarget<TDocument>(
     AdoReference Reference,
@@ -271,7 +272,8 @@ internal sealed record WriteTarget<TDocument>(
     Func<IAdoWriteSession, AdoReadConfiguration, CancellationToken, Task<WriteOutcome<TDocument>>> WriteAsync,
     bool IsPreview,
     string? Body = null,
-    IReadOnlyList<CommentAttachment>? Attachments = null);
+    IReadOnlyList<CommentAttachment>? Attachments = null,
+    IReadOnlyList<AdoReference>? Links = null);
 
 /// <summary>A write waiting in its approval window: nothing was posted yet.</summary>
 internal sealed record PendingWriteDocument(string Outcome, string ApprovalId, string Message)

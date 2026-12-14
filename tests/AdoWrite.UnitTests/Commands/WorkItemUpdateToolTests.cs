@@ -114,6 +114,18 @@ public sealed class WorkItemUpdateToolTests
     }
 
     [Fact]
+    public async Task Update_SaysTheItemChangedWhenARefusalCameFromAnEditMeanwhile()
+    {
+        Edits.SaveFailure = new VssServiceResponseException(HttpStatusCode.BadRequest, "TF401289: The test operation failed.", null);
+        Edits.BeforeSave = () => Edits.Items[Fabricated.WorkItemId].Rev = 4;
+
+        int exitCode = await Run("work-item", "update", "7", "--state", "Active");
+
+        Assert.Equal(ExitCodes.Error, exitCode);
+        Assert.Equal("workItemChanged", Envelope().GetProperty("errors")[0].GetProperty("code").GetString());
+    }
+
+    [Fact]
     public async Task Update_SaysWhyTheProcessRefusedTheMove()
     {
         Edits.SaveFailure = new VssServiceResponseException(HttpStatusCode.BadRequest, "TF401320: Rule Error for field State.", null);

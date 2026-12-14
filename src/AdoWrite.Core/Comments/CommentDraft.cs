@@ -41,14 +41,7 @@ public sealed partial record CommentDraft(
             throw WriteException.Rejected("invalidBody", "The comment body must not contain an ado-write marker.");
         }
 
-        string? normalizedAgent = agent?.Trim();
-        if (normalizedAgent is not null
-            && (normalizedAgent.Length is 0 or > MaxAgentLength || !AgentPattern().IsMatch(normalizedAgent)))
-        {
-            throw WriteException.Rejected(
-                "invalidAgent",
-                $"--agent names the AI agent and model that wrote the comment, for example \"Claude Opus 5.5\". Use up to {MaxAgentLength} letters, digits, spaces and . - _ ( ) + /.");
-        }
+        string? normalizedAgent = CheckAgent(agent);
 
         string[] normalizedMentions = mentions
             .Select(mention => mention.Trim())
@@ -120,6 +113,20 @@ public sealed partial record CommentDraft(
         }
 
         return trimmed[firstLine..];
+    }
+
+    /// <summary>
+    /// The <c>--agent</c> name, trimmed, or null when none is given. It goes into a visible footer, so it
+    /// is refused when it could break out of the footer's emphasis or plant a marker.
+    /// </summary>
+    internal static string? CheckAgent(string? agent)
+    {
+        string? normalized = agent?.Trim();
+        return normalized is null || (normalized.Length is > 0 and <= MaxAgentLength && AgentPattern().IsMatch(normalized))
+            ? normalized
+            : throw WriteException.Rejected(
+                "invalidAgent",
+                $"--agent names the AI agent and model that wrote it, for example \"Claude Opus 5.5\". Use up to {MaxAgentLength} letters, digits, spaces and . - _ ( ) + /.");
     }
 
     [GeneratedRegex(@"^[\p{L}\p{N} ._()+/-]+$")]

@@ -336,6 +336,43 @@ public sealed class WorkItemCreateToolTests
         Assert.Null(_factory.Pat);
     }
 
+    [Theory]
+    [InlineData("--parent", "https://dev.azure.com/second/Payments/_workitems/edit/55")]
+    [InlineData("--pr", "https://dev.azure.com/second/Payments/_git/Api/pullrequest/42")]
+    public async Task Create_RefusesAParentOrPullRequestFromAnotherOrganization(string option, string url)
+    {
+        Edits.Items[55] = FakeWorkItemEditClient.Item(55, ("System.Title", "Pay by card"));
+
+        int exitCode = await Run("work-item", "create", "--project", Fabricated.Project, "--type", "Task", "--title", "T", option, url);
+
+        Assert.Equal(ExitCodes.InvalidInputOrConfiguration, exitCode);
+        Assert.Equal("organizationMismatch", Envelope().GetProperty("errors")[0].GetProperty("code").GetString());
+        Assert.Empty(Edits.Creates);
+    }
+
+    [Fact]
+    public async Task Create_AcceptsAParentUrlFromTheConfiguredOrganization()
+    {
+        Edits.Items[55] = FakeWorkItemEditClient.Item(55, ("System.Title", "Pay by card"));
+
+        int exitCode = await Run("work-item", "create", "--project", Fabricated.Project, "--type", "Task", "--title", "T", "--parent", "https://dev.azure.com/fabricated/Fabricated%20App/_workitems/edit/55");
+
+        Assert.Equal(ExitCodes.Success, exitCode);
+        Assert.Equal(55, Result().GetProperty("parentId").GetInt32());
+    }
+
+    [Theory]
+    [InlineData("<!-- ado-write:planted -->")]
+    [InlineData("Agent*with*stars and a very long name that goes past the sixty four character limit")]
+    public async Task Create_RefusesAnAgentNameItCannotPutInTheFooter(string agent)
+    {
+        int exitCode = await Run("work-item", "create", "--project", Fabricated.Project, "--type", "Task", "--title", "T", "--agent", agent);
+
+        Assert.Equal(ExitCodes.InvalidInputOrConfiguration, exitCode);
+        Assert.Equal("invalidAgent", Envelope().GetProperty("errors")[0].GetProperty("code").GetString());
+        Assert.Null(_factory.Pat);
+    }
+
     private static object? Value(JsonPatchDocument patch, string path) =>
         patch.FirstOrDefault(operation => operation.Path == path)?.Value;
 
