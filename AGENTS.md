@@ -9,7 +9,7 @@ Every new tool, command and option follows this rule. Check a name against it be
 3. **Nouns** are singular kebab case: `pr`, `work-item`, `wiki`, `sprint`, `pipeline`, `project`, `team`, plus the setup groups `config`, `auth`, `privacy`. The noun path names the resource the command takes or returns. Add a child noun only for such a resource (`wiki page`, `pipeline run`, `pipeline test`).
 4. **Verbs** come from a closed list, and every command has one.
    - Read: `show` (one item), `list` (many, filtered by options), `search` (by text).
-   - Write: `create`, `comment`, `reply`, `resolve`, `unresolve`, `vote`, `requeue`.
+   - Write: `create`, `update`, `comment`, `reply`, `resolve`, `unresolve`, `vote`, `requeue`.
    - Setup: `init`, `show`, `set`, `reset`, `login`, `logout`, `status`.
    - Approval window: `open` (`approval open <id>`, the window where the person posts or cancels one write).
    A new verb needs the owner's approval. Don't use compound verbs such as `resolve-thread` or `list-for-pr`.

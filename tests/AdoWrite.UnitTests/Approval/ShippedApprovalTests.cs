@@ -39,7 +39,7 @@ public sealed class ShippedApprovalTests
             var output = new StringWriter();
 
             int exitCode = await new ToolComposition(new FixedConfigurationStore(), new JsonOutput(output), TimeProvider.System, credentialVault: vault, toolKind: ToolKind.Write, tokenOwners: new FakeTokenOwners())
-                .CreateUmbrella("ado-write", [PullRequestWriteModule.Definition, WorkItemCommentModule.Definition])
+                .CreateUmbrella("ado-write", [PullRequestWriteModule.Definition, WorkItemWriteModule.Definition])
                 .InvokeAsync([.. args, "--compact"], CancellationToken.None);
 
             Assert.Equal(ExitCodes.Error, exitCode);

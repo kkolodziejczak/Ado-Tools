@@ -25,6 +25,15 @@ By default the result has kind `workItemList` (schema `1.0`), with one short ent
 
 An agent that refines tagged work, for example, runs `work-item list --tag needs-refinement --compact`, then `work-item show <id> --compact` for each entry.
 
+## Work-item types
+
+```powershell
+ado-read work-item type list --project Payments --compact
+ado-read work-item type list --project Payments --full --compact
+```
+
+`work-item type list` shows the types a project can create: the built-in ones of its process, such as Bug, Task and User Story, and custom ones, such as a Defect. `--project` takes a name or ID and defaults to the configured project. The result has kind `workItemTypeSearch` (schema `1.0`) with one entry per type, by name: `name`, `referenceName`, `description` and `isDisabled`. `--full` adds the type's `states` (`name` and `category`: Proposed, InProgress, Resolved, Completed or Removed), its `fields` (`referenceName`, `name`, `alwaysRequired`) and `transitions`, which map each state to the states an item can move to from it; the empty key holds the states a new item can start in. Use these names with [`ado-write work-item create --type`](writing.md#creating-work-items), `--field` and [`work-item update --state`](writing.md#changing-a-work-items-state). An unknown project returns `status: "notFound"` with exit code `3`.
+
 ## Work-item image download
 
 When your privacy policy allows `images`, `--download-images <empty-directory>` resolves the exact absolute output directory after configuration, organization and privacy validation, before authentication or Azure DevOps access. The path must be nonexistent or an existing empty, non-reparse-point directory. The tool creates and write-checks a nonexistent directory before authentication or Azure DevOps access, never overwrites an existing final file, and on global failure or cancellation removes invocation-owned staging files and any invocation-finalized files. It never touches pre-existing caller files or recursively deletes the supplied directory. Successful image files belong to the caller. If your privacy policy withholds `images`, the directory is neither checked nor created, nothing is downloaded, and the command returns `schemaVersion` `2.0` with `images` in `privacy.withheld`.

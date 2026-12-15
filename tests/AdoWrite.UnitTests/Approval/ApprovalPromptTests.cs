@@ -310,6 +310,67 @@ public sealed class ApprovalPromptTests : IDisposable
     }
 
     [Fact]
+    public async Task NewWorkItem_ShowsEveryFieldAndTheBodyThenCreatesItOnce()
+    {
+        string id = await Save(
+            "work-item", "create", "--project", Fabricated.Project, "--type", "Bug", "--title", "Login fails", "--body", "Open the app",
+            "--tag", "payments", "--field", "Microsoft.VSTS.Common.Priority=2");
+        var console = new ScriptedConsole(ConsoleKey.Enter);
+
+        await Prompt(console, id);
+
+        string read = console.Screens[1];
+        Assert.Contains("New work item · Bug", read);
+        Assert.Contains("Bug: Login fails", read);
+        Assert.Contains("Tags: payments", read);
+        Assert.Contains("Microsoft.VSTS.Common.Priority: 2", read);
+        Assert.Contains("Body goes to: Microsoft.VSTS.TCM.ReproSteps", read);
+        Assert.Contains("Open the app", read);
+        Assert.DoesNotContain("ado-write:", read);
+        Assert.DoesNotContain("Repository:", read);
+        Assert.Single(_session.FakeWorkItemEdits.Creates, create => !create.ValidateOnly);
+        Assert.Contains("Done: created · ", console.LastScreen);
+    }
+
+    [Fact]
+    public async Task StateChange_ShowsTheMoveThenSendsItAtTheRevisionShown()
+    {
+        _session.FakeWorkItemEdits.Items[Fabricated.WorkItemId] = Commands.WorkItemUpdateToolTests.BugIn("New");
+        string id = await Save("work-item", "update", "7", "--state", "Closed", "--reason", "Fixed");
+        var console = new ScriptedConsole(ConsoleKey.Enter);
+
+        await Prompt(console, id);
+
+        string read = console.Screens[1];
+        Assert.Contains("Work item 7 · state Closed", read);
+        Assert.Contains("Bug 7: Login fails", read);
+        Assert.Contains("State: New → Closed (reason: Fixed)", read);
+        var sent = _session.FakeWorkItemEdits.Updates.Single(update => !update.ValidateOnly);
+        Assert.Equal(3, sent.Patch.Single(operation => operation.Path == "/rev").Value);
+        Assert.Contains("Done: updated · ", console.LastScreen);
+    }
+
+    [Fact]
+    public async Task StateChange_ToAnItemEditedAfterItWasShown_IsNotSent()
+    {
+        _session.FakeWorkItemEdits.Items[Fabricated.WorkItemId] = Commands.WorkItemUpdateToolTests.BugIn("New");
+        string id = await Save("work-item", "update", "7", "--state", "Closed");
+        _factory.BeforeSession = session =>
+        {
+            if (session == 3)
+            {
+                _session.FakeWorkItemEdits.Items[Fabricated.WorkItemId].Rev = 4;
+            }
+        };
+        var console = new ScriptedConsole(ConsoleKey.Enter);
+
+        await Prompt(console, id);
+
+        Assert.DoesNotContain(_session.FakeWorkItemEdits.Updates, update => !update.ValidateOnly);
+        Assert.Contains("workItemChanged", console.LastScreen);
+    }
+
+    [Fact]
     public async Task ExistingPullRequest_ThatIsGoneBeforeThePost_IsNotCreated()
     {
         _session.FakeCreation.Active.Add(new GitPullRequest
@@ -614,7 +675,7 @@ public sealed class ApprovalPromptTests : IDisposable
     {
         var window = new RecordingWindow();
         int exitCode = await Composition(new StringWriter())
-            .CreateUmbrella("ado-write", [PullRequestWriteModule.Create(_factory, WriteApproval.Required(_pending, window)), WorkItemCommentModule.Create(_factory, WriteApproval.Required(_pending, window))])
+            .CreateUmbrella("ado-write", [PullRequestWriteModule.Create(_factory, WriteApproval.Required(_pending, window)), WorkItemWriteModule.Create(_factory, WriteApproval.Required(_pending, window))])
             .InvokeAsync([.. args, "--compact"], CancellationToken.None);
         Assert.Equal(ExitCodes.Success, exitCode);
         return window.Id!;

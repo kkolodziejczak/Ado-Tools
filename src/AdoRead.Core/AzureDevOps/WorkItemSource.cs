@@ -88,6 +88,42 @@ public sealed class WorkItemSource(IWorkItemTrackingClient client) : IWorkItemSo
         }
     }
 
+    public async Task<IReadOnlyList<WorkItemTypeDocument>> GetTypesAsync(string project, CancellationToken cancellationToken)
+    {
+        try
+        {
+            IReadOnlyList<WorkItemType> types = await client.GetWorkItemTypesAsync(project, cancellationToken);
+            return types
+                .Where(type => !string.IsNullOrWhiteSpace(type.Name))
+                .Select(MapType)
+                .ToArray();
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            throw;
+        }
+        catch (Exception exception) when (AdoReadExceptionTranslator.IsServiceFailure(exception))
+        {
+            throw AdoReadExceptionTranslator.WorkItemFailure(exception);
+        }
+    }
+
+    private static WorkItemTypeDocument MapType(WorkItemType type) =>
+        new(
+            type.Name,
+            type.ReferenceName,
+            string.IsNullOrWhiteSpace(type.Description) ? null : type.Description,
+            type.IsDisabled,
+            (type.States ?? []).Select(state => new WorkItemStateDocument(state.Name, state.Category)).ToArray(),
+            (type.FieldInstances ?? [])
+                .Select(field => new WorkItemTypeFieldDocument(field.ReferenceName, field.Name, field.AlwaysRequired))
+                .ToArray(),
+            (type.Transitions ?? new Dictionary<string, WorkItemStateTransition[]>())
+                .ToDictionary(
+                    transition => transition.Key,
+                    transition => (IReadOnlyList<string>)(transition.Value ?? []).Select(target => target.To).ToArray(),
+                    StringComparer.Ordinal));
+
     public async Task<SourceWorkItem?> GetAsync(int id, CancellationToken cancellationToken)
     {
         try

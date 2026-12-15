@@ -139,6 +139,9 @@ These post nothing. Use the real pull request and work item from section 1.
 | W7 | Vote preview | `ado-write-pr vote <pr-id> --vote approve --dry-run` | `previousVote` matches the portal; nothing changes in the portal |
 | W8 | Vote waits for approval | `ado-write-pr vote <pr-id> --vote approve` (no `--dry-run`) | Exit `0`, `status: "pendingApproval"`; a window opens with the vote. Press Escape to cancel it; nothing changes in the portal |
 | W9 | Umbrella write tool | `ado-write pr requeue <pr-id> --dry-run` | Same result as W6 |
+| W10 | Work-item types | `ado-read-work-item type list --full` | Every type of the project, custom ones too, with states and fields matching the process settings |
+| W11 | Work-item create preview | `ado-write-work-item create --type Bug --title "Field test" --body "Steps" --agent "<agent>" --dry-run` | `outcome: "preview"`, `bodyField` is Repro Steps; a type with a required field you left out gives `workItemRefused` naming it |
+| W12 | State change preview | `ado-write-work-item update <wi-id> --state <another state of its type> --dry-run` | `previousState` matches the portal; a state the type lacks gives `stateNotFound` with the list |
 
 ### Optional real writes (only on the sandbox targets, and only with the person's agreement)
 
@@ -151,6 +154,8 @@ Each write opens its own approval window and posts when the person presses Enter
 | X3 | Reply | W3 without `--dry-run`, on X1's thread | The reply appears in that thread |
 | X4 | Requeue | `ado-write-pr requeue <sandbox-pr>` when a build policy is expired | A new build is queued; running builds are left alone |
 | X5 | Vote round trip | `vote --vote wait-for-author`, then `vote --vote none`, each posted with Enter in its window | The portal shows each vote; the second run leaves no vote |
+| X6 | Create and retry | W11 without `--dry-run` with `--parent <sandbox-wi>`, posted with Enter, then exactly the same command again | The first window shows the new item's URL; it sits under the sandbox item, Repro Steps renders as Markdown, and `markerKept` is `true`; the second run returns `existing`; one item in the portal |
+| X7 | State change | W12 without `--dry-run` on X6's item, posted with Enter | The portal shows the new state; running it again returns `unchanged` |
 
 ## 6. Cleanup
 

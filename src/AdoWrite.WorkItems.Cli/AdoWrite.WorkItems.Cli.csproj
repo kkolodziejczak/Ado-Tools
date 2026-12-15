@@ -7,7 +7,7 @@
     <PackRelease>true</PackRelease>
     <ToolCommandName>ado-write-work-item</ToolCommandName>
     <PackageId>ado-write-work-item</PackageId>
-    <Description>Post Azure DevOps work-item discussion comments on your behalf, for AI agents.</Description>
+    <Description>Create Azure DevOps work items, change their state and post discussion comments on your behalf, for AI agents.</Description>
     <PackageTags>$(PackageTags);work-items;comments;boards</PackageTags>
     <PackageReadmeFile>README.md</PackageReadmeFile>
     <PackageOutputPath>$(MSBuildThisFileDirectory)..\..\artifacts\packages</PackageOutputPath>

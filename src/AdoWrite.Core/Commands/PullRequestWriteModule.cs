@@ -127,9 +127,9 @@ public static class PullRequestWriteModule
                 return new WriteTarget<CreatedPullRequestDocument>(
                     new AdoReference(0, null),
                     new CreateQuery(projectName, repositoryName, sourceRef, targetRef),
-                    async (session, organizationUrl, requestToken) => new WriteOutcome<CreatedPullRequestDocument>(
+                    async (session, configuration, requestToken) => new WriteOutcome<CreatedPullRequestDocument>(
                     [
-                        await new PullRequestCreator(session.PullRequestCreation, session.People, organizationUrl).CreateAsync(request, requestToken)
+                        await new PullRequestCreator(session.PullRequestCreation, session.People, configuration.OrganizationUrl).CreateAsync(request, requestToken)
                     ]),
                     request.DryRun,
                     description);
@@ -181,8 +181,8 @@ public static class PullRequestWriteModule
                 return new WriteTarget<ThreadStatusDocument>(
                     pullRequest,
                     new CommentQuery(pullRequest.Id, threadId),
-                    (session, organizationUrl, requestToken) =>
-                        new ThreadStatusChanger(session.PullRequests, session.People, organizationUrl)
+                    (session, configuration, requestToken) =>
+                        new ThreadStatusChanger(session.PullRequests, session.People, configuration.OrganizationUrl)
                             .ChangeAsync(pullRequest.Id, threadId, resolve, reply, dryRun, requestToken),
                     dryRun,
                     reply?.Body,
@@ -357,10 +357,10 @@ public static class PullRequestWriteModule
                 return Task.FromResult(new WriteTarget<CastVoteDocument>(
                     pullRequest,
                     new VoteQuery(pullRequest.Id, chosen.Name),
-                    async (session, organizationUrl, token) =>
+                    async (session, configuration, token) =>
                         new WriteOutcome<CastVoteDocument>(
                         [
-                            await new PullRequestVoter(session.PullRequests, session.Reviews, session.People, organizationUrl)
+                            await new PullRequestVoter(session.PullRequests, session.Reviews, session.People, configuration.OrganizationUrl)
                                 .VoteAsync(pullRequest.Id, chosen, preview, token)
                         ]),
                     preview));

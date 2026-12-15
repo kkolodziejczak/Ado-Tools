@@ -1,3 +1,4 @@
+using System.Security.Cryptography;
 using System.Text;
 using System.Text.RegularExpressions;
 using AdoWrite.AzureDevOps;
@@ -193,6 +194,16 @@ internal static partial class CommentMarker
         text?.Contains(Render(key), StringComparison.Ordinal) == true;
 
     public static bool IsValidKey(string key) => KeyPattern().IsMatch(key);
+
+    /// <summary>
+    /// A key derived from the parts of a write. Each part is length-prefixed, so text moving from one part
+    /// to the next cannot produce the same key.
+    /// </summary>
+    public static string Hash(IEnumerable<string> parts)
+    {
+        string identity = string.Concat(parts.Select(part => $"{part.Length}:{part}"));
+        return Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(identity)))[..16];
+    }
 
     /// <summary>Colons let a caller namespace keys, such as <c>refine-it:123:r2</c>; nothing can close the HTML comment.</summary>
     [GeneratedRegex("^[A-Za-z0-9._:-]{1,64}$")]

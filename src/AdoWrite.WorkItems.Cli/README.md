@@ -1,6 +1,6 @@
 # ado-write-work-item
 
-Lets an AI agent comment on an Azure DevOps work item on your behalf, for example to ask a question during refinement. It can mention people and attach files. With `--agent`, a comment ends with a visible footer naming the agent and you; without it, no footer is added. Retrying the same command never posts twice. Attached files are also added to the work item's Attachments; apart from that, it never changes the work item.
+Lets an AI agent work on Azure DevOps work items on your behalf: create one of any type the project has (a bug, a task, a defect under a user story), move one to another state, or comment on one, for example to ask a question during refinement. Comments can mention people and attach files. With `--agent`, a comment or new work item ends with a visible footer naming the agent and you; without it, no footer is added. Retrying the same command never creates or posts twice. Attached files are also added to the work item's Attachments; apart from that and a state change, it never changes an existing work item.
 
 Part of [Ado-Tools](https://github.com/kkolodziejczak/Ado-Tools), a set of Azure DevOps tools for agents. To also post on pull requests, use `ado-write`. To read the answers, use [`ado-read-work-item`](https://www.nuget.org/packages/ado-read-work-item).
 
@@ -18,12 +18,14 @@ Needs .NET 10.
 ado-write-work-item auth login
 ```
 
-The first `auth login` asks for your organization, saves your personal access token, offers a default project and team, and writes the configuration. Every Ado-Tools read and write tool uses the same token from your operating system's credential vault, so a tool you install later needs no login of its own (`ado-write-work-item auth login` does not ask for a privacy level; if you also use a read tool, set one with that tool's `privacy set`). For writing, the token needs **Work Items (Read & write)**, plus **Identity (Read)** to mention people by mail address. Offering a default project at the first login also needs **Project and Team (Read)**; without it, login leaves the default unset and says so.
+The first `auth login` asks for your organization, saves your personal access token, offers a default project and team, and writes the configuration. Every Ado-Tools read and write tool uses the same token from your operating system's credential vault, so a tool you install later needs no login of its own (`ado-write-work-item auth login` does not ask for a privacy level; if you also use a read tool, set one with that tool's `privacy set`). For writing, the token needs **Work Items (Read & write)**, plus **Identity (Read)** to mention or assign people by mail address and **Code (Read)** to link pull requests to a new work item. Offering a default project at the first login also needs **Project and Team (Read)**; without it, login leaves the default unset and says so.
 
 ## Commands
 
 | Command | Does |
 | --- | --- |
+| `create --type <type> --title <text> [--body <markdown>] [--parent <id-or-url>] [--field <name>=<value>]... [--dry-run]` | Creates a work item, or returns the one of yours with the same key, once you approve it |
+| `update <id-or-url> --state <state> [--reason <reason>] [--dry-run]` | Moves a work item to another state, once you approve it |
 | `comment <id-or-url> (--body <markdown> \| --body-file <path\|->) [--agent <name>] [--mention <mail-or-id>]... [--attach <path>]... [--key <key>] [--dry-run]` | Posts a comment, once you approve it |
 | `approval open <id>` | The approval window of one write; each write opens its own, so you don't type it |
 | `config`, `auth` | Settings and the stored token |
@@ -31,6 +33,8 @@ The first `auth login` asks for your organization, saves your personal access to
 ```powershell
 ado-write-work-item comment 12345 --body "Which markets does the new limit apply to?" --agent "Claude Opus 5.5" --mention analyst@example.com --compact
 ado-write-work-item comment 12345 --body-file question.md --agent "Claude Opus 5.5" --dry-run --compact
+ado-write-work-item create --type Defect --title "Card declined" --parent 12345 --body-file repro.md --agent "Claude Opus 5.5" --compact
+ado-write-work-item update 12346 --state Active --compact
 ```
 
 ## Approving writes
@@ -61,4 +65,5 @@ Install steps and test prompts: [Agent skill and instructions](https://github.co
 ## Learn more
 
 - [Writing comments](https://github.com/kkolodziejczak/Ado-Tools/blob/master/docs/writing.md#writing-comments): mentions, attachments, duplicate keys, and how to find the replies
+- [Creating work items](https://github.com/kkolodziejczak/Ado-Tools/blob/master/docs/writing.md#creating-work-items) · [Changing a work item's state](https://github.com/kkolodziejczak/Ado-Tools/blob/master/docs/writing.md#changing-a-work-items-state)
 - [Authentication](https://github.com/kkolodziejczak/Ado-Tools/blob/master/docs/getting-started.md#configure-authentication-and-the-organization) · [JSON contract and exit codes](https://github.com/kkolodziejczak/Ado-Tools/blob/master/docs/json-contract.md) · [All tools](https://github.com/kkolodziejczak/Ado-Tools#tools)

@@ -104,7 +104,7 @@ public sealed class ApprovalRulesTests : IDisposable
     public void EveryShippedWriteCommand_HasARuleName()
     {
         RootCommand root = new ToolComposition(new FixedConfigurationStore(), new JsonOutput(_output), TimeProvider.System, credentialVault: _vault, toolKind: ToolKind.Write)
-            .CreateUmbrella("ado-write", [PullRequestWriteModule.Create(_factory, WriteApproval.Granted), WorkItemCommentModule.Create(_factory, WriteApproval.Granted)])
+            .CreateUmbrella("ado-write", [PullRequestWriteModule.Create(_factory, WriteApproval.Granted), WorkItemWriteModule.Create(_factory, WriteApproval.Granted)])
             .RootCommand;
         string[] setup = ["auth", "config", "privacy", "approval"];
 
@@ -274,7 +274,7 @@ public sealed class ApprovalRulesTests : IDisposable
                 "ado-write",
                 [
                     PullRequestWriteModule.Create(_factory, WriteApproval.Required(_pending, _window, ApprovalRules.Parse(rules))),
-                    WorkItemCommentModule.Create(_factory, WriteApproval.Required(_pending, _window, ApprovalRules.Parse(rules)))
+                    WorkItemWriteModule.Create(_factory, WriteApproval.Required(_pending, _window, ApprovalRules.Parse(rules)))
                 ])
             .InvokeAsync([.. args, "--compact"], CancellationToken.None);
 }

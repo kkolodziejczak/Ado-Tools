@@ -33,7 +33,7 @@ $toolContracts = @{
     }
     'ado-read-work-item' = @{
         Command = 'ado-read-work-item'
-        Commands = @('config', 'auth', 'privacy', 'project', 'team', 'show', 'list')
+        Commands = @('config', 'auth', 'privacy', 'project', 'team', 'show', 'list', 'type')
         Foreign = @('wiki', 'list')
     }
     'ado-read-wiki' = @{
@@ -67,7 +67,7 @@ $toolContracts = @{
     }
     'ado-write-work-item' = @{
         Command = 'ado-write-work-item'
-        Commands = @('config', 'auth', 'comment', 'approval')
+        Commands = @('config', 'auth', 'create', 'update', 'comment', 'approval')
         Foreign = @('reply', '1')
         InvalidTarget = @('comment', '0', '--body', 'Question', '--agent', 'Smoke Agent')
         InvalidTargetCode = 'invalidWorkItemId'

@@ -14,7 +14,7 @@ internal sealed class WriteException(
 {
     /// <summary>A write that failed this way may still have reached Azure DevOps; every write command is safe to run again.</summary>
     public const string MayHaveBeenMade =
-        " The change may still have been made: run the same command again. A comment's key finds the earlier comment instead of posting twice, and an unchanged vote is not sent again. Before naming a build with --evaluation again, check it with pr requeue --dry-run.";
+        " The change may still have been made: run the same command again. A comment's or new work item's key finds the earlier one instead of posting twice, and an unchanged vote or state is not sent again. Before naming a build with --evaluation again, check it with pr requeue --dry-run.";
 
     public const string TimeoutMessage = "The Azure DevOps request timed out." + MayHaveBeenMade;
 

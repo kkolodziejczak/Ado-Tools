@@ -14,6 +14,10 @@ public interface IWorkItemSource
     Task<IReadOnlyList<SourceWorkItem>> GetManyAsync(IReadOnlyList<int> ids, CancellationToken cancellationToken) =>
         throw new NotSupportedException();
 
+    /// <summary>The work-item types of a project (name or ID), with their states, fields and transitions.</summary>
+    Task<IReadOnlyList<WorkItemTypeDocument>> GetTypesAsync(string project, CancellationToken cancellationToken) =>
+        throw new NotSupportedException();
+
     Task<IReadOnlyList<WorkItemCommentDocument>> GetAllCommentsAsync(
         string project,
         int id,

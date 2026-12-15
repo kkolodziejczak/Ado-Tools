@@ -5,10 +5,10 @@ namespace AdoWrite.Approval;
 
 /// <summary>
 /// What the person approved that the post reads again from outside the request: the attached files'
-/// bytes, by their sha256 in order, and the pull-request iteration a line comment was shown on. The post
-/// checks both and sends nothing when either differs.
+/// bytes, by their sha256 in order, the pull-request iteration a line comment was shown on, and the
+/// revision of a work item whose state changes. The post checks each and sends nothing when one differs.
 /// </summary>
-public sealed record ApprovedPlan(IReadOnlyList<string> AttachmentSha256, int? IterationId)
+public sealed record ApprovedPlan(IReadOnlyList<string> AttachmentSha256, int? IterationId, int? Revision = null)
 {
     /// <summary>The plan the approved dry run shows.</summary>
     public static ApprovedPlan From(JsonElement preview)
@@ -30,7 +30,10 @@ public sealed record ApprovedPlan(IReadOnlyList<string> AttachmentSha256, int? I
                     ? id.GetInt32()
                     : (int?)null)
             .FirstOrDefault(id => id is not null);
-        return new ApprovedPlan(attachments, iteration);
+        int? revision = comments
+            .Select(result => result.TryGetProperty("revision", out JsonElement value) && value.ValueKind == JsonValueKind.Number ? value.GetInt32() : (int?)null)
+            .FirstOrDefault(value => value is not null);
+        return new ApprovedPlan(attachments, iteration, revision);
     }
 
     /// <summary>Refuses files whose bytes are not the ones approved, before anything is sent.</summary>
