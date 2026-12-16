@@ -769,3 +769,77 @@ internal sealed class FakeApprovalWindow(PendingWrites pending) : IApprovalWindo
         return true;
     }
 }
+
+/// <summary>The keys that post a write whose code is 47, the code every test window shows, and the keys that cancel.</summary>
+internal static class ApprovalKeys
+{
+    public static readonly ConsoleKey[] Post = [ConsoleKey.D4, ConsoleKey.D7, ConsoleKey.Enter];
+
+    public static readonly ConsoleKey[] Cancel = [ConsoleKey.Escape, ConsoleKey.Enter];
+}
+
+/// <summary>Opens nothing and leaves the write for the window under test to claim.</summary>
+internal sealed class RecordingWindow : IApprovalWindow
+{
+    public string? Id { get; private set; }
+
+    public bool Open(string id, CancellationToken cancellationToken)
+    {
+        Id = id;
+        return true;
+    }
+}
+
+/// <summary>Returns its keys in order, then Esc and Enter, which cancel, again and again. Records every screen and whether typed-ahead keys were dropped before each read.</summary>
+internal sealed class ScriptedConsole(params ConsoleKey[] keys) : IApprovalConsole
+{
+    private int _next;
+    private bool _discardedSinceDraw;
+
+    public bool IsInteractive { get; init; } = true;
+
+    public Action<int>? BeforeKey { get; set; }
+
+    public List<string> Screens { get; } = [];
+
+    public List<(ConsoleKey Key, bool DiscardedAfterLastDraw)> Reads { get; } = [];
+
+    public string LastScreen => Screens.Count > 0 ? Screens[^1] : string.Empty;
+
+    public ConsoleKeyInfo ReadKey()
+    {
+        BeforeKey?.Invoke(_next);
+        ConsoleKey key = _next < keys.Length ? keys[_next] : (_next - keys.Length) % 2 == 0 ? ConsoleKey.Escape : ConsoleKey.Enter;
+        _next++;
+        Reads.Add((key, _discardedSinceDraw));
+        return new ConsoleKeyInfo('\0', key, false, false, false);
+    }
+
+    public IReadOnlyList<ConsoleKey> DiscardTypedKeys()
+    {
+        _discardedSinceDraw = true;
+        ConsoleKey[] typed = [.. _typed];
+        _typed.Clear();
+        return typed;
+    }
+
+    public List<(TimeSpan Duration, string Screen, int ReadsBefore)> Waits { get; } = [];
+
+    /// <summary>Keys the person types while the window waits, which the next discard drops and returns.</summary>
+    public List<ConsoleKey> TypedDuringWaits { get; init; } = [];
+
+    private readonly List<ConsoleKey> _typed = [];
+
+    public void Wait(TimeSpan duration)
+    {
+        Waits.Add((duration, LastScreen, Reads.Count));
+        _typed.AddRange(TypedDuringWaits);
+        TypedDuringWaits.Clear();
+    }
+
+    public void Draw(IReadOnlyList<ScreenLine> lines)
+    {
+        _discardedSinceDraw = false;
+        Screens.Add(string.Join('\n', lines.Select(line => line.Text)));
+    }
+}

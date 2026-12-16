@@ -53,21 +53,21 @@ $toolContracts = @{
     }
     'ado-write' = @{
         Command = 'ado-write'
-        Commands = @('config', 'auth', 'pr', 'work-item', 'approval')
+        Commands = @('config', 'auth', 'pr', 'work-item', 'approval', 'batch')
         Foreign = @('privacy', 'show')
         InvalidTarget = @('pr', 'comment', '0', '--body', 'Question', '--agent', 'Smoke Agent')
         InvalidTargetCode = 'invalidPullRequestId'
     }
     'ado-write-pr' = @{
         Command = 'ado-write-pr'
-        Commands = @('config', 'auth', 'create', 'comment', 'reply', 'resolve', 'unresolve', 'requeue', 'vote', 'approval')
+        Commands = @('config', 'auth', 'create', 'comment', 'reply', 'resolve', 'unresolve', 'requeue', 'vote', 'approval', 'batch')
         Foreign = @('work-item', 'comment', '1')
         InvalidTarget = @('reply', '42', '--body', 'Question', '--agent', 'Smoke Agent')
         InvalidTargetCode = 'threadRequired'
     }
     'ado-write-work-item' = @{
         Command = 'ado-write-work-item'
-        Commands = @('config', 'auth', 'create', 'update', 'comment', 'approval')
+        Commands = @('config', 'auth', 'create', 'update', 'comment', 'approval', 'batch')
         Foreign = @('reply', '1')
         InvalidTarget = @('comment', '0', '--body', 'Question', '--agent', 'Smoke Agent')
         InvalidTargetCode = 'invalidWorkItemId'

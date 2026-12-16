@@ -21,9 +21,9 @@ The write tools are separate packages, so installing a read tool never gives an 
 
 | Package ID and command | Commands |
 | --- | --- |
-| `ado-write` | `config`, `auth`, `approval open <id>`, `pr create\|comment\|reply\|resolve\|unresolve\|requeue\|vote`, `work-item create\|update\|comment` |
-| `ado-write-pr` | `create`, `comment <id-or-url>`, `reply <id-or-url>`, `resolve <id-or-url>`, `unresolve <id-or-url>`, `requeue <id-or-url>`, `vote <id-or-url>`, `approval open <id>`, `config`, `auth` |
-| `ado-write-work-item` | `create`, `update <id-or-url>`, `comment <id-or-url>`, `approval open <id>`, `config`, `auth` |
+| `ado-write` | `config`, `auth`, `approval open <id>`, `batch create\|show\|submit`, `pr create\|comment\|reply\|resolve\|unresolve\|requeue\|vote`, `work-item create\|update\|comment` |
+| `ado-write-pr` | `create`, `comment <id-or-url>`, `reply <id-or-url>`, `resolve <id-or-url>`, `unresolve <id-or-url>`, `requeue <id-or-url>`, `vote <id-or-url>`, `approval open <id>`, `batch create\|show\|submit`, `config`, `auth` |
+| `ado-write-work-item` | `create`, `update <id-or-url>`, `comment <id-or-url>`, `approval open <id>`, `batch create\|show\|submit`, `config`, `auth` |
 
 In a slice tool the feature name moves into the executable, so `ado-read-wiki page show <url>`, `ado-read-sprint show` and `ado-read-pipeline run list --pr <url>` are the paths there. Commands of another feature are rejected with `invalidArguments`. All examples below use the umbrella `ado-read` paths.
 

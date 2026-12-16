@@ -30,6 +30,7 @@ The first `auth login` asks for your organization, saves your personal access to
 | `work-item create` | Creates a work item of any type, or returns the one of yours with the same key | [`ado-write-work-item`](https://www.nuget.org/packages/ado-write-work-item) |
 | `work-item update` | Moves a work item to another state | [`ado-write-work-item`](https://www.nuget.org/packages/ado-write-work-item) |
 | `work-item comment` | Comments on a work item | [`ado-write-work-item`](https://www.nuget.org/packages/ado-write-work-item) |
+| `batch create\|show\|submit` | Collects several writes (`--batch <id>` on each) and approves them in one window | every write tool |
 | `approval open <id>` | The approval window of one write; each write opens its own, so you don't type it | every write tool |
 | `config`, `auth` | Settings and the stored token | every write tool |
 

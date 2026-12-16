@@ -36,6 +36,37 @@ Before opening the window, the command freezes the write under `~/.ado-read/appr
 
 Approval stops an agent that uses `ado-write` as intended, or skips `--dry-run`, from posting behind your back. It doesn't stop a program running as you that sets out to bypass it, such as one that runs the window in a pseudo-terminal, injects keystrokes, clicks it through computer use, or reads the token from your credential vault and calls Azure DevOps directly.
 
+### Approving several writes in one window
+
+An agent that posts several writes, for example comments on different pull requests, can collect them in a batch, so you approve them in one window instead of one window each.
+
+```text
+ado-write batch create [--compact]
+ado-write <any write command> ... --batch <batchId>
+ado-write batch show <batchId> [--compact]
+ado-write batch submit <batchId> [--compact]
+```
+
+```mermaid
+flowchart TD
+    A["batch create"] -->|"batchId"| B["pr comment ... --batch batchId"]
+    B -->|"its dry run, or its error"| C["more writes with --batch"]
+    C --> D["batch submit"]
+    D --> E["One window: each write in turn"]
+    E -->|"code + Enter"| F["Posted"]
+    E -->|"Esc, then Enter"| G["Skipped"]
+    F --> H["batch show: what happened to each"]
+    G --> H
+```
+
+`batch create` returns a new `batchId`, a random GUID. Every write command takes `--batch <batchId>`: instead of opening a window, it checks the command, freezes the write into the batch the same way a single write is frozen for its window, and runs its dry run from that copy. It returns `outcome: "batched"`, the write's `item` number in the batch, and `preview`, the dry run's `results`. A write whose dry run fails is not added, and the agent gets the dry run's error, such as `threadNotFound`. `--batch` with `--dry-run` is refused with `conflictingOptions`, a command the administrator denies with `writeDenied`, and an unknown or expired batch with `batchNotFound`.
+
+`batch submit` opens one window and returns `status: "pendingApproval"` with the number of `writes`. The window lists every write with its state and shows one at a time, exactly like a single write: its dry run, a new code, and the check before posting. Type the code and press Enter to post it, or press Esc and then Enter to skip it and go to the next. At the end the window shows what happened to each write.
+
+A batch is used once. A submitted batch takes no more writes and can't be submitted again (`batchSubmitted`), an empty one can't be submitted (`batchEmpty`), and one that no window takes within five minutes, for example because none can open (`approvalWindowUnavailable`), is withdrawn for good. When its window closes, the frozen writes are deleted and only what happened to each is kept. `batch show` returns the batch's `state` (`open`, `submitted`, `inWindow`, `withdrawn` or `done`), `createdAtUtc`, `expiresAtUtc` and its `items`, each with `item`, `write`, `state` (`waiting`, `posted`, `unchanged`, `skipped`, `failed`, `notPosted` or `notShown`) and `detail` (the outcome and link, or why it wasn't posted). A batch, open or done, is deleted a day after it was created; then it is `batchNotFound`. Batches are kept under `~/.ado-read/batches`, readable only by you.
+
+Each write still follows the [approval rules](#approval-rules) when it is posted, so a command denied after it was added is refused in the window.
+
 ### Approval rules
 
 An administrator can set per-command rules for everyone on the machine to decide what each non-dry-run write does:

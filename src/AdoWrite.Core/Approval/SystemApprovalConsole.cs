@@ -37,7 +37,7 @@ public sealed class SystemApprovalConsole : IApprovalConsole
             else
             {
                 Write(line.Text[..accent], line.Tone);
-                Write(line.Accent!, ScreenTone.Code);
+                Write(line.Accent!, line.AccentTone);
                 Write(line.Text[(accent + line.Accent!.Length)..], line.Tone);
             }
 

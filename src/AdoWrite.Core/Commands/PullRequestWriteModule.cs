@@ -48,7 +48,7 @@ public static class PullRequestWriteModule
         target.Subcommands.Add(unresolve);
         target.Subcommands.Add(requeue);
         target.Subcommands.Add(vote);
-        return new Dictionary<Command, string>
+        var kinds = new Dictionary<Command, string>
         {
             [create] = CreateKinds.PullRequestCreate,
             [comment] = CommentKinds.PullRequestComment,
@@ -58,6 +58,8 @@ public static class PullRequestWriteModule
             [requeue] = ReviewKinds.PullRequestRequeue,
             [vote] = ReviewKinds.PullRequestVote
         };
+        context.AddBatchOption(kinds.Keys);
+        return kinds;
     }
 
     private static Command CreateCreateCommand(WriteCommandContext context)

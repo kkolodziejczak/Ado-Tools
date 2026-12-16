@@ -50,7 +50,7 @@ public sealed class ApprovalPrompt(PendingWrites pending, ApprovalRunner runner,
 
         try
         {
-            await ApproveAsync(request, cancellationToken);
+            await ApproveAsync(request, batch: null, cancellationToken);
         }
         finally
         {
@@ -65,19 +65,63 @@ public sealed class ApprovalPrompt(PendingWrites pending, ApprovalRunner runner,
         }
     }
 
-    private async Task ApproveAsync(ApprovalRequest request, CancellationToken cancellationToken)
+    /// <summary>
+    /// The window of a submitted batch: each write in turn, approved or skipped on its own like a write of
+    /// its own, then what happened to each. However the window ends, the batch keeps only those outcomes,
+    /// so none of its writes can be posted again.
+    /// </summary>
+    public async Task RunBatchAsync(BatchStore batches, string id, CancellationToken cancellationToken)
     {
-        Show(ApprovalScreen.Render(request, PromptStage.Loading, null));
+        if (batches.Claim(id) is not { } requests)
+        {
+            Show(ApprovalScreen.Message(
+                "This batch isn't waiting here: it was not submitted, was opened in another window, or was submitted too long ago. Nothing was posted from this window."));
+            console.ReadKey();
+            return;
+        }
+
+        List<BatchItemOutcome> items =
+        [
+            .. requests.Select((request, index) =>
+                new BatchItemOutcome(index + 1, request is null ? "(unreadable)" : ApprovalScreen.Describe(request), BatchItemStates.Waiting, null))
+        ];
+        try
+        {
+            for (int index = 0; index < items.Count; index++)
+            {
+                (string state, string? detail) = requests[index] is { } request
+                    ? await ApproveAsync(request, new BatchView(id, index, items), cancellationToken)
+                    : (BatchItemStates.Failed, "This write can't be read, so it was not shown or posted.");
+                items[index] = items[index] with { State = state, Detail = detail };
+            }
+        }
+        finally
+        {
+            batches.Finish(id, [.. items.Select(item => item.State == BatchItemStates.Waiting ? item with { State = BatchItemStates.NotShown } : item)]);
+        }
+
+        Show(ApprovalScreen.BatchSummary(new BatchView(id, -1, items)));
+        ReadFreshKey();
+    }
+
+    /// <summary>
+    /// Shows one write until the person posts or cancels it, and returns what happened, as a state of
+    /// <see cref="BatchItemStates"/> and why. A write of its own ends on a screen that says so; a write of
+    /// a batch goes on to the next.
+    /// </summary>
+    private async Task<(string State, string? Detail)> ApproveAsync(ApprovalRequest request, BatchView? batch, CancellationToken cancellationToken)
+    {
+        Show(ApprovalScreen.Render(request, PromptStage.Loading, null, batch: batch));
         JsonElement read = await RunAsync(request, preview: true, cancellationToken);
         PromptStage stage = PromptStage.Ready;
         while (ApprovalPreview.Error(read) is null)
         {
-            if (!ReadApproval(request, stage, read))
+            if (!ReadApproval(request, stage, read, batch))
             {
-                return;
+                return (BatchItemStates.Skipped, null);
             }
 
-            Show(ApprovalScreen.Render(request, PromptStage.Posting, read));
+            Show(ApprovalScreen.Render(request, PromptStage.Posting, read, batch: batch));
             JsonElement now = await RunAsync(request, preview: true, cancellationToken);
             if (!ApprovalPreview.SameWrite(read, now))
             {
@@ -87,21 +131,30 @@ public sealed class ApprovalPrompt(PendingWrites pending, ApprovalRunner runner,
 
             if (request.Pinned(read) is not { } approved)
             {
-                Show(ApprovalScreen.Render(request, PromptStage.Posted, read, "nothing to send, so nothing was sent"));
-                ReadFreshKey();
-                return;
+                return Close(request, PromptStage.Posted, read, "nothing to send, so nothing was sent", batch, BatchItemStates.Unchanged);
             }
 
             JsonElement result = await RunAsync(approved, preview: false, cancellationToken);
-            Show(ApprovalPreview.Error(result) is not { } error
-                ? ApprovalScreen.Render(request, PromptStage.Posted, read, ApprovalPreview.Done(result))
-                : ApprovalScreen.Render(request, ApprovalPreview.RefusedBeforeSending(result) ? PromptStage.Refused : PromptStage.NotPosted, read, error));
-            ReadFreshKey();
-            return;
+            return ApprovalPreview.Error(result) is not { } error
+                ? Close(request, PromptStage.Posted, read, ApprovalPreview.Done(result), batch, BatchItemStates.Posted)
+                : ApprovalPreview.RefusedBeforeSending(result)
+                    ? Close(request, PromptStage.Refused, read, error, batch, BatchItemStates.Failed)
+                    : Close(request, PromptStage.NotPosted, read, error, batch, BatchItemStates.NotPosted);
         }
 
-        Show(ApprovalScreen.Render(request, PromptStage.PreviewFailed, read, ApprovalPreview.Error(read)));
-        ReadFreshKey();
+        return Close(request, PromptStage.PreviewFailed, read, ApprovalPreview.Error(read), batch, BatchItemStates.Failed);
+    }
+
+    /// <summary>A write of its own ends on a screen with <paramref name="note"/> until a key closes it; a write of a batch only returns.</summary>
+    private (string State, string? Detail) Close(ApprovalRequest request, PromptStage stage, JsonElement read, string? note, BatchView? batch, string state)
+    {
+        if (batch is null)
+        {
+            Show(ApprovalScreen.Render(request, stage, read, note));
+            ReadFreshKey();
+        }
+
+        return (state, note);
     }
 
     /// <summary>
@@ -109,16 +162,16 @@ public sealed class ApprovalPrompt(PendingWrites pending, ApprovalRunner runner,
     /// presses Enter (true) or presses Esc and then Enter (false). Keys typed before the code was shown
     /// are dropped, so none meant for another window counts.
     /// </summary>
-    private bool ReadApproval(ApprovalRequest request, PromptStage stage, JsonElement read)
+    private bool ReadApproval(ApprovalRequest request, PromptStage stage, JsonElement read, BatchView? batch)
     {
         for (int left = enterDelaySeconds; left > 0; left--)
         {
-            Show(ApprovalScreen.Render(request, stage, read, enterIn: left));
+            Show(ApprovalScreen.Render(request, stage, read, enterIn: left, batch: batch));
             console.Wait(TimeSpan.FromSeconds(1));
         }
 
         CodeEntry entry = CodeEntry.New(_codes());
-        Show(ApprovalScreen.Render(request, stage, read, entry: entry));
+        Show(ApprovalScreen.Render(request, stage, read, entry: entry, batch: batch));
         console.DiscardTypedKeys();
         while (true)
         {
@@ -128,7 +181,7 @@ public sealed class ApprovalPrompt(PendingWrites pending, ApprovalRunner runner,
                 return posts;
             }
 
-            Show(ApprovalScreen.Render(request, stage, read, entry: entry));
+            Show(ApprovalScreen.Render(request, stage, read, entry: entry, batch: batch));
         }
     }
 

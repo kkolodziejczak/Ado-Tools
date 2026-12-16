@@ -1,4 +1,5 @@
 using System.CommandLine;
+using System.Text.Json;
 using System.Text.Json.Serialization;
 using AdoRead.AzureDevOps;
 using AdoRead.Commands;
@@ -27,6 +28,23 @@ internal sealed class WriteCommandContext(
     ToolCommandNames names)
 {
     private readonly string _loginCommand = names.Root.Invocation("auth login");
+
+    /// <summary>The <c>--batch</c> option of each write command, which every write command has.</summary>
+    private readonly Dictionary<Command, Option<string?>> _batchOptions = [];
+
+    /// <summary>Gives each of <paramref name="commands"/> its <c>--batch</c> option.</summary>
+    public void AddBatchOption(IEnumerable<Command> commands)
+    {
+        foreach (Command command in commands)
+        {
+            var batch = new Option<string?>("--batch")
+            {
+                Description = "Add this write to the batch with this ID, from 'batch create', instead of opening a window for it. Its dry run runs now; 'batch submit' opens one window for the whole batch."
+            };
+            command.Options.Add(batch);
+            _batchOptions[command] = batch;
+        }
+    }
 
     /// <summary>What the person approved, when this run is the approval window's post; null otherwise.</summary>
     public ApprovedPlan? Plan => approval.Plan;
@@ -74,6 +92,15 @@ internal sealed class WriteCommandContext(
         try
         {
             WriteTarget<TDocument> target = await prepare(cancellationToken);
+            string? batchId = _batchOptions.TryGetValue(parseResult.CommandResult.Command, out Option<string?>? batchOption)
+                && parseResult.GetValue(batchOption) is { } named
+                    ? named.Trim()
+                    : null;
+            if (batchId is not null && target.IsPreview)
+            {
+                throw WriteException.Rejected("conflictingOptions", "--batch adds the write to a batch and runs its dry run already; leave out --dry-run.");
+            }
+
             IReadOnlyList<string> kinds = ApprovalRules.KindsOf(kind, postsReply: target.Body is not null, resolves: target.AlsoResolves);
             WriteRule rule = target.IsPreview ? WriteRule.Allow : approval.Rules.For(kinds);
             if (rule == WriteRule.Deny)
@@ -101,6 +128,11 @@ internal sealed class WriteCommandContext(
             }
 
             string pat = services.PatProvider.GetRequiredPat(configuration.OrganizationUrl);
+            if (batchId is not null)
+            {
+                return await AddToBatchAsync(kind, parseResult, target, configuration.OrganizationUrl, batchId, compact, cancellationToken);
+            }
+
             if (rule == WriteRule.Ask)
             {
                 return await RequestApprovalAsync(
@@ -226,6 +258,53 @@ internal sealed class WriteCommandContext(
         return ExitCodes.Success;
     }
 
+    /// <summary>
+    /// Freezes the write into its batch, then runs its dry run from what was frozen, as the batch's window
+    /// will. A write whose dry run fails is taken out again, and the agent gets the dry run's error;
+    /// otherwise it gets the dry run's results and the write's number in the batch. Nothing is posted.
+    /// </summary>
+    private async Task<int> AddToBatchAsync<TDocument>(
+        string kind,
+        ParseResult parseResult,
+        WriteTarget<TDocument> target,
+        Uri organization,
+        string batchId,
+        bool compact,
+        CancellationToken cancellationToken)
+    {
+        BatchStore batches = approval.Batches ?? throw new InvalidOperationException("A write with --batch needs somewhere to keep its batch.");
+        ApprovalRequest request;
+        int item;
+        try
+        {
+            (request, item) = await batches.AddAsync(batchId, kind, parseResult, target.Body, organization, cancellationToken);
+        }
+        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+        {
+            throw new WriteException("approval", "batchSaveFailed", $"Not added. The write could not be saved in batch {batchId}: {exception.Message}", ExitCodes.Error);
+        }
+
+        var runner = new ApprovalRunner(services.ConfigurationStore, sessionFactory, services.CredentialVault, services.TokenOwners, services.TimeProvider, rules: () => approval.Rules);
+        (JsonElement preview, int exitCode) = await runner.RunWithExitCodeAsync(request, preview: true, cancellationToken);
+        if (ApprovalPreview.Error(preview) is not null)
+        {
+            await batches.RemoveAsync(batchId, request.Id, CancellationToken.None);
+            await services.JsonOutput.WriteAsync(preview, compact, CancellationToken.None);
+            return exitCode == ExitCodes.Success ? ExitCodes.Error : exitCode;
+        }
+
+        var envelope = new SearchEnvelope<BatchedWriteDocument>(
+            "1.0",
+            kind,
+            "success",
+            target.Query,
+            services.TimeProvider.GetUtcNow(),
+            [new BatchedWriteDocument(BatchedWriteDocument.Batched, batchId, item, preview.GetProperty("results"))],
+            []);
+        await services.JsonOutput.WriteAsync(envelope, compact, CancellationToken.None);
+        return ExitCodes.Success;
+    }
+
     /// <summary>A refused token's error names the scopes this command needs and the login that replaces the token.</summary>
     private SearchError WithScopeHint(SearchError error, string kind) =>
         error with { Message = TokenScopeHint.AppendTo(error.Code, error.Message, ScopesFor(kind), _loginCommand) };
@@ -282,6 +361,15 @@ internal sealed record WriteTarget<TDocument>(
 internal sealed record PendingWriteDocument(string Outcome, string ApprovalId, string Message)
 {
     public const string PendingApproval = "pendingApproval";
+}
+
+/// <summary>
+/// A write added to a batch: nothing was posted yet. <see cref="Item"/> is its number in the batch, from 1,
+/// and <see cref="Preview"/> the results of its dry run, as the command's <c>--dry-run</c> returns them.
+/// </summary>
+internal sealed record BatchedWriteDocument(string Outcome, string BatchId, int Item, JsonElement Preview)
+{
+    public const string Batched = "batched";
 }
 
 /// <summary>What a write did. With a <see cref="Failure"/> the results are partial: the write stopped part-way.</summary>

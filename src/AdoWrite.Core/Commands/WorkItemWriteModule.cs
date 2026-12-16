@@ -30,12 +30,14 @@ public static class WorkItemWriteModule
         target.Subcommands.Add(create);
         target.Subcommands.Add(update);
         target.Subcommands.Add(comment);
-        return new Dictionary<Command, string>
+        var kinds = new Dictionary<Command, string>
         {
             [create] = WorkItemKinds.WorkItemCreate,
             [update] = WorkItemKinds.WorkItemUpdate,
             [comment] = CommentKinds.WorkItemComment
         };
+        context.AddBatchOption(kinds.Keys);
+        return kinds;
     }
 
     private static Command CreateUpdateCommand(WriteCommandContext context)

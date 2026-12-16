@@ -27,6 +27,7 @@ The first `auth login` asks for your organization, saves your personal access to
 | `create --type <type> --title <text> [--body <markdown>] [--parent <id-or-url>] [--field <name>=<value>]... [--dry-run]` | Creates a work item, or returns the one of yours with the same key, once you approve it |
 | `update <id-or-url> --state <state> [--reason <reason>] [--dry-run]` | Moves a work item to another state, once you approve it |
 | `comment <id-or-url> (--body <markdown> \| --body-file <path\|->) [--agent <name>] [--mention <mail-or-id>]... [--attach <path>]... [--key <key>] [--dry-run]` | Posts a comment, once you approve it |
+| `batch create\|show\|submit` | Collects several writes (`--batch <id>` on each) and approves them in one window |
 | `approval open <id>` | The approval window of one write; each write opens its own, so you don't type it |
 | `config`, `auth` | Settings and the stored token |
 

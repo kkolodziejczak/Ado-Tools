@@ -31,6 +31,7 @@ The first `auth login` asks for your organization, saves your personal access to
 | `unresolve <id-or-url> --thread <id> [--body <markdown>]` | Makes a resolved thread active again, after an optional reply |
 | `requeue <id-or-url> [--evaluation <id>]...` | Requeues expired build policies, or the ones you name |
 | `vote <id-or-url> --vote <vote>` | Sets your vote: `approve`, `approve-with-suggestions`, `none`, `wait-for-author` or `reject` |
+| `batch create\|show\|submit` | Collects several writes (`--batch <id>` on each) and approves them in one window |
 | `approval open <id>` | The approval window of one write; each write opens its own, so you don't type it |
 | `config`, `auth` | Settings and the stored token |
 

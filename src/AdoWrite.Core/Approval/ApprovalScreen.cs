@@ -19,8 +19,14 @@ public enum ScreenTone
     Code
 }
 
-/// <summary>One line of the window. <see cref="Accent"/> is a part of the text drawn in the <see cref="ScreenTone.Code"/> tone.</summary>
-public sealed record ScreenLine(string Text, ScreenTone Tone = ScreenTone.Normal, string? Accent = null);
+/// <summary>One line of the window. <see cref="Accent"/> is a part of the text drawn in <see cref="AccentTone"/>.</summary>
+public sealed record ScreenLine(string Text, ScreenTone Tone = ScreenTone.Normal, string? Accent = null, ScreenTone AccentTone = ScreenTone.Code);
+
+/// <summary>The batch a write is shown in: the batch ID, the write's place in it from 0, and every write with its state.</summary>
+public sealed record BatchView(string Id, int Index, IReadOnlyList<BatchItemOutcome> Items)
+{
+    public string Title => $"Batch {Id[..8]}";
+}
 
 /// <summary>Where the window is with its one write.</summary>
 public enum PromptStage
@@ -57,17 +63,29 @@ public static class ApprovalScreen
 {
     /// <summary>The keys that post or cancel a write whose code is <paramref name="code"/>.</summary>
     public static string PostKeys(string code) => $"To post, type {code} and press Enter.    To cancel, press Esc, then Enter.";
+
+    /// <summary>The keys that post or skip one write of a batch whose code is <paramref name="code"/>.</summary>
+    public static string BatchKeys(string code) => $"To post this one, type {code} and press Enter.    To skip it, press Esc, then Enter.";
+
     public const string CloseKey = "[any key] close";
 
     /// <param name="preview">The dry-run envelope; null while it loads.</param>
     /// <param name="note">The error of a failed dry run or post, or what a posted write did.</param>
     /// <param name="enterIn">Seconds before the code is shown, while the write is shown to be read first.</param>
     /// <param name="entry">The code to type and what was typed, once the write was read.</param>
-    public static IReadOnlyList<ScreenLine> Render(ApprovalRequest request, PromptStage stage, JsonElement? preview, string? note = null, int enterIn = 0, CodeEntry? entry = null)
+    /// <param name="batch">The batch the write is in, whose writes are listed above it; null for a write of its own.</param>
+    public static IReadOnlyList<ScreenLine> Render(
+        ApprovalRequest request,
+        PromptStage stage,
+        JsonElement? preview,
+        string? note = null,
+        int enterIn = 0,
+        CodeEntry? entry = null,
+        BatchView? batch = null)
     {
         var lines = new List<ScreenLine>
         {
-            new(Describe(request, preview)),
+            new(batch is null ? Describe(request, preview) : $"{batch.Title} · write {batch.Index + 1} of {batch.Items.Count}"),
             new($"Organization: {request.Organization}", ScreenTone.Dim),
             new($"Posted as: {(preview is { } envelope ? ApprovalPreview.ActingAs(envelope) : null) ?? "the owner of the token"}", ScreenTone.Dim),
             new($"Requested by: {request.Option("--agent") ?? "an agent that gave no --agent"} · {request.RequestedAtUtc.ToLocalTime().ToString("HH:mm", CultureInfo.InvariantCulture)}", ScreenTone.Dim),
@@ -78,6 +96,12 @@ public static class ApprovalScreen
         }
 
         lines.Add(new(string.Empty));
+        if (batch is not null)
+        {
+            lines.AddRange(ItemLines(batch));
+            lines.Add(new(string.Empty));
+        }
+
         if (stage == PromptStage.Changed)
         {
             lines.Add(new("It changed since you read it. Read it again before you post.", ScreenTone.Warning));
@@ -106,7 +130,7 @@ public static class ApprovalScreen
         {
             PromptStage.Ready or PromptStage.Changed when entry is null =>
                 [new ScreenLine($"Read it first: the code to post it shows in {Math.Max(enterIn, 1)}…", ScreenTone.Dim)],
-            PromptStage.Ready or PromptStage.Changed => CodeLines(entry),
+            PromptStage.Ready or PromptStage.Changed => CodeLines(entry, batch is null ? PostKeys(entry.Code) : BatchKeys(entry.Code)),
             PromptStage.Posting => [new ScreenLine("Checking it is unchanged, then posting…", ScreenTone.Dim)],
             PromptStage.Posted => [new ScreenLine($"Done: {note}", ScreenTone.Posted), new ScreenLine(CloseKey)],
             PromptStage.Refused =>
@@ -130,7 +154,7 @@ public static class ApprovalScreen
     /// The code in large digits, the keys, a wrong code typed last, and what is typed now. Nothing here
     /// comes from the agent.
     /// </summary>
-    private static IEnumerable<ScreenLine> CodeLines(CodeEntry entry)
+    private static IEnumerable<ScreenLine> CodeLines(CodeEntry entry, string keys)
     {
         yield return new(string.Empty);
         foreach (string row in BigDigits.Rows(entry.Code))
@@ -144,8 +168,54 @@ public static class ApprovalScreen
             yield return new($"Code {wrong} is not {entry.Code}. Type it again.", ScreenTone.Failed);
         }
 
-        yield return new(PostKeys(entry.Code), Accent: entry.Code);
+        yield return new(keys, Accent: entry.Code);
         yield return new($"Code: {entry.Typed}_" + (entry.CancelArmed ? "    Esc pressed: Enter cancels, any other key goes back." : string.Empty));
+    }
+
+    /// <summary>
+    /// Every write of the batch with its state, the one shown now marked with <c>&gt;</c>. A write's
+    /// description holds the target the agent gave, so it is made printable with the rest.
+    /// </summary>
+    private static IEnumerable<ScreenLine> ItemLines(BatchView batch)
+    {
+        int width = batch.Items.Max(item => item.Write.Length);
+        return batch.Items.Select((item, index) =>
+        {
+            string state = index == batch.Index ? "now" : item.State;
+            return new ScreenLine(
+                $"{(index == batch.Index ? ">" : " ")} {item.Item,2}  {item.Write.PadRight(width)}    {state}",
+                Accent: state,
+                AccentTone: state switch
+                {
+                    "now" => ScreenTone.Warning,
+                    BatchItemStates.Posted => ScreenTone.Posted,
+                    BatchItemStates.Failed or BatchItemStates.NotPosted => ScreenTone.Failed,
+                    _ => ScreenTone.Dim
+                });
+        });
+    }
+
+    /// <summary>The window's last screen for a batch: what happened to each write, with why when one wasn't posted.</summary>
+    public static IReadOnlyList<ScreenLine> BatchSummary(BatchView batch)
+    {
+        var lines = new List<ScreenLine>
+        {
+            new($"{batch.Title} · done: {batch.Items.Count(item => item.State == BatchItemStates.Posted)} of {batch.Items.Count} posted"),
+            new(string.Empty)
+        };
+        foreach ((ScreenLine line, BatchItemOutcome item) in ItemLines(batch with { Index = -1 }).Zip(batch.Items))
+        {
+            lines.Add(line);
+            if (item.Detail is { } detail)
+            {
+                lines.Add(new($"       {detail}", item.State is BatchItemStates.Posted ? ScreenTone.Dim : ScreenTone.Failed));
+            }
+        }
+
+        lines.Add(new(string.Empty));
+        lines.Add(new("The agent reads this with 'batch show'.", ScreenTone.Dim));
+        lines.Add(new(CloseKey));
+        return [.. lines.Select(line => line with { Text = Printable(line.Text) })];
     }
 
     /// <summary>A screen with one message, for a write that cannot be shown.</summary>
