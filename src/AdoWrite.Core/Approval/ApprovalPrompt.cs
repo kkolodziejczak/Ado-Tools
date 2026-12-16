@@ -1,3 +1,4 @@
+using System.Security.Cryptography;
 using System.Text.Json;
 
 namespace AdoWrite.Approval;
@@ -24,16 +25,19 @@ public interface IApprovalConsole
 }
 
 /// <summary>
-/// The approval window for one write: it shows the dry run, and posts only when the person presses
-/// Enter and a second dry run still matches the one they read. Any other key cancels. The write is
-/// deleted when the window closes, whatever happened, so it is never offered again.
+/// The approval window for one write: it shows the dry run, and posts only when the person types the
+/// code it shows and presses Enter, and a second dry run still matches the one they read. Esc and then
+/// Enter cancels; no single key decides anything. The write is deleted when the window closes, whatever
+/// happened, so it is never offered again.
 /// </summary>
 /// <param name="enterDelaySeconds">
-/// How long the write is shown before Enter counts, so an Enter meant for another window, typed as this
-/// one opened, can't post a write nobody read.
+/// How long the write is shown before its code is, so the person reads it first.
 /// </param>
-public sealed class ApprovalPrompt(PendingWrites pending, ApprovalRunner runner, IApprovalConsole console, int enterDelaySeconds = 2)
+/// <param name="codes">Makes each code, from 10 to 99; random unless a test fixes it.</param>
+public sealed class ApprovalPrompt(PendingWrites pending, ApprovalRunner runner, IApprovalConsole console, int enterDelaySeconds = 2, Func<int>? codes = null)
 {
+    private readonly Func<int> _codes = codes ?? (() => RandomNumberGenerator.GetInt32(10, 100));
+
     public async Task RunAsync(string id, CancellationToken cancellationToken)
     {
         if (pending.Claim(id) is not { } request)
@@ -68,7 +72,7 @@ public sealed class ApprovalPrompt(PendingWrites pending, ApprovalRunner runner,
         PromptStage stage = PromptStage.Ready;
         while (ApprovalPreview.Error(read) is null)
         {
-            if (ReadApproval(request, stage, read).Key != ConsoleKey.Enter)
+            if (!ReadApproval(request, stage, read))
             {
                 return;
             }
@@ -101,11 +105,11 @@ public sealed class ApprovalPrompt(PendingWrites pending, ApprovalRunner runner,
     }
 
     /// <summary>
-    /// Shows the write, counts down before Enter counts, then reads the person's key. Any other key typed
-    /// while it loaded or counted down cancels, as it would have once Enter counted; an Enter typed then
-    /// is dropped.
+    /// Shows the write, counts down, then shows a new code and reads keys until the person types it and
+    /// presses Enter (true) or presses Esc and then Enter (false). Keys typed before the code was shown
+    /// are dropped, so none meant for another window counts.
     /// </summary>
-    private ConsoleKeyInfo ReadApproval(ApprovalRequest request, PromptStage stage, JsonElement read)
+    private bool ReadApproval(ApprovalRequest request, PromptStage stage, JsonElement read)
     {
         for (int left = enterDelaySeconds; left > 0; left--)
         {
@@ -113,10 +117,19 @@ public sealed class ApprovalPrompt(PendingWrites pending, ApprovalRunner runner,
             console.Wait(TimeSpan.FromSeconds(1));
         }
 
-        Show(ApprovalScreen.Render(request, stage, read));
-        return console.DiscardTypedKeys().Any(key => key != ConsoleKey.Enter)
-            ? new ConsoleKeyInfo('\0', ConsoleKey.Escape, shift: false, alt: false, control: false)
-            : console.ReadKey();
+        CodeEntry entry = CodeEntry.New(_codes());
+        Show(ApprovalScreen.Render(request, stage, read, entry: entry));
+        console.DiscardTypedKeys();
+        while (true)
+        {
+            (entry, bool? decision) = entry.Press(console.ReadKey());
+            if (decision is { } posts)
+            {
+                return posts;
+            }
+
+            Show(ApprovalScreen.Render(request, stage, read, entry: entry));
+        }
     }
 
     private ConsoleKeyInfo ReadFreshKey()

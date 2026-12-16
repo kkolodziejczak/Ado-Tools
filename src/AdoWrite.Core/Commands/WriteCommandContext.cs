@@ -218,7 +218,7 @@ internal sealed class WriteCommandContext(
             [new PendingWriteDocument(
                 PendingWriteDocument.PendingApproval,
                 request.Id,
-                "Not posted yet. A window is open where the person the token belongs to reads it and presses Enter to post it, or cancels it. "
+                "Not posted yet. A window is open where the person the token belongs to reads it and types the code it shows to post it, or cancels it. "
                     + "Don't assume it was posted: check later with ado-read.")],
             approval.Rules.Problem is { } ignored ? [new SearchError("approval", null, "approvalRulesIgnored", ignored, false)] : []);
         // A window holds the write now, so the agent is told so even when it stopped the command meanwhile.

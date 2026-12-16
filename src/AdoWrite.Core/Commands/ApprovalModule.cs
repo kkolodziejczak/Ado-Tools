@@ -8,7 +8,7 @@ namespace AdoWrite.Commands;
 
 /// <summary>
 /// <c>approval open &lt;id&gt;</c> is the approval window of one write: the person the token belongs to
-/// reads its dry run and presses Enter to post it. A write opens its window by itself; the command is
+/// reads its dry run and types the code it shows to post it. A write opens its window by itself; the command is
 /// public so the window can run it. It runs only in a console a person types into, so an agent that runs
 /// it with redirected input cannot approve anything.
 /// </summary>
@@ -29,7 +29,7 @@ public static class ApprovalModule
         (target, _, services) =>
         {
             var id = new Argument<string>("id") { Description = "The approvalId the write returned." };
-            var open = new Command("open", "Open the approval window of one write: read its dry run, then press Enter to post it or any other key to cancel.") { id };
+            var open = new Command("open", "Open the approval window of one write: read its dry run, then type the code it shows and press Enter to post it, or press Esc and then Enter to cancel.") { id };
             open.SetAction(async (parseResult, cancellationToken) =>
             {
                 if (!console.IsInteractive)

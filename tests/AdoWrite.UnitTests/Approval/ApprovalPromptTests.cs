@@ -36,7 +36,7 @@ public sealed class ApprovalPromptTests : IDisposable
     public async Task Enter_PostsTheWriteOnlyAfterItsDryRunWasShown()
     {
         string id = await Save("pr", "comment", "42", "--body", "Why twice?", "--agent", "Claude Opus 5.5");
-        var console = new ScriptedConsole(ConsoleKey.Enter);
+        var console = new ScriptedConsole(Post);
         int postedBeforeEnter = -1;
         console.BeforeKey = index => postedBeforeEnter = index == 0 ? _session.FakePullRequests.CreatedThreads.Count : postedBeforeEnter;
 
@@ -48,24 +48,77 @@ public sealed class ApprovalPromptTests : IDisposable
         Assert.Contains($"Posted as: {Fabricated.Author.DisplayName}", read);
         Assert.Contains("Requested by: Claude Opus 5.5", read);
         Assert.Contains("  Why twice?", read);
-        Assert.Contains(ApprovalScreen.ReadyKeys, read);
+        Assert.Contains(ApprovalScreen.PostKeys("47"), read);
         Assert.Equal(0, postedBeforeEnter);
         Assert.Single(_session.FakePullRequests.CreatedThreads);
         Assert.Contains("Done: created · ", console.LastScreen);
     }
 
-    [Theory]
-    [InlineData(ConsoleKey.Escape)]
-    [InlineData(ConsoleKey.N)]
-    [InlineData(ConsoleKey.Spacebar)]
-    public async Task AnyOtherKey_CancelsAndNothingIsPosted(ConsoleKey key)
+    [Fact]
+    public async Task EscThenEnter_CancelsAndNothingIsPosted()
     {
         string id = await Save("work-item", "comment", "7", "--body", "Not this one");
+        var console = new ScriptedConsole(Cancel);
 
-        await Prompt(new ScriptedConsole(key), id);
+        await Prompt(console, id);
 
         Assert.Empty(_session.FakeWorkItems.Added);
         Assert.Empty(Directory.GetDirectories(_root));
+        Assert.Equal(2, console.Reads.Count);
+    }
+
+    [Theory]
+    [InlineData(ConsoleKey.Enter)]
+    [InlineData(ConsoleKey.Escape)]
+    [InlineData(ConsoleKey.N)]
+    [InlineData(ConsoleKey.Spacebar)]
+    public async Task NoSingleKey_DecidesTheWrite(ConsoleKey key)
+    {
+        string id = await Save("work-item", "comment", "7", "--body", "Not this one");
+        var console = new ScriptedConsole([key, key == ConsoleKey.Escape ? ConsoleKey.Spacebar : ConsoleKey.Escape, ConsoleKey.Spacebar, .. Post]);
+
+        await Prompt(console, id);
+
+        Assert.Single(_session.FakeWorkItems.Added);
+    }
+
+    [Fact]
+    public async Task AWrongCode_ClearsTheEntryAndCancelsNothing()
+    {
+        string id = await Save("pr", "comment", "42", "--body", "Typed twice");
+        var console = new ScriptedConsole([ConsoleKey.D4, ConsoleKey.D1, ConsoleKey.Enter, .. Post]);
+
+        await Prompt(console, id);
+
+        Assert.Contains("Code 41 is not 47. Type it again.", console.Screens.Single(screen => screen.Contains("Code 41", StringComparison.Ordinal)));
+        Assert.Single(_session.FakePullRequests.CreatedThreads);
+    }
+
+    [Fact]
+    public async Task Backspace_CorrectsATypedDigit()
+    {
+        string id = await Save("pr", "comment", "42", "--body", "Corrected");
+        var console = new ScriptedConsole(ConsoleKey.D4, ConsoleKey.D1, ConsoleKey.Backspace, ConsoleKey.NumPad7, ConsoleKey.Enter);
+
+        await Prompt(console, id);
+
+        Assert.Single(_session.FakePullRequests.CreatedThreads);
+    }
+
+    [Fact]
+    public async Task TheCode_IsShownInLargeDigitsAndNamedInTheKeys()
+    {
+        string id = await Save("pr", "comment", "42", "--body", "Read me");
+        var console = new ScriptedConsole(Cancel);
+
+        await Prompt(console, id);
+
+        string[] screen = console.Screens[1].Split('\n');
+        Assert.Equal(
+            new[] { "  ██  ██  ▀▀▀▀██", "  ▀▀▀▀██      ██", "      ▀▀      ▀▀" },
+            screen.SkipWhile(line => !line.Contains('█', StringComparison.Ordinal)).Take(3).Select(row => row.TrimEnd()));
+        Assert.Equal(ApprovalScreen.PostKeys("47"), screen[^2]);
+        Assert.Equal("Code: _", screen[^1]);
     }
 
     [Fact]
@@ -73,8 +126,8 @@ public sealed class ApprovalPromptTests : IDisposable
     {
         string id = await Save("pr", "comment", "42", "--body", "Once");
 
-        await Prompt(new ScriptedConsole(ConsoleKey.Enter, ConsoleKey.Enter), id);
-        await Prompt(new ScriptedConsole(ConsoleKey.Enter, ConsoleKey.Enter), id);
+        await Prompt(new ScriptedConsole([.. Post, .. Post]), id);
+        await Prompt(new ScriptedConsole([.. Post, .. Post]), id);
 
         Assert.Single(_session.FakePullRequests.CreatedThreads);
     }
@@ -83,7 +136,7 @@ public sealed class ApprovalPromptTests : IDisposable
     public async Task FailedDryRun_CannotBePosted()
     {
         string id = await Save("pr", "reply", "42", "--thread", "999", "--body", "Nobody home");
-        var console = new ScriptedConsole(ConsoleKey.Enter, ConsoleKey.Enter);
+        var console = new ScriptedConsole([.. Post, .. Post]);
 
         await Prompt(console, id);
 
@@ -97,7 +150,7 @@ public sealed class ApprovalPromptTests : IDisposable
     {
         AddThread(7, CommentThreadStatus.Active);
         string id = await Save("pr", "resolve", "42", "--thread", "7");
-        var console = new ScriptedConsole(ConsoleKey.Enter, ConsoleKey.Escape);
+        var console = new ScriptedConsole([.. Post, .. Cancel]);
         console.BeforeKey = index =>
         {
             if (index == 0)
@@ -114,31 +167,31 @@ public sealed class ApprovalPromptTests : IDisposable
     }
 
     [Fact]
-    public async Task Enter_CountsOnlyAfterTheWriteWasShownForTwoSeconds()
+    public async Task TheCode_IsShownOnlyAfterTheWriteWasShownForTwoSeconds()
     {
         string id = await Save("pr", "comment", "42", "--body", "Read me first");
-        var console = new ScriptedConsole(ConsoleKey.Enter);
+        var console = new ScriptedConsole(Post);
 
-        await new ApprovalPrompt(_pending, Runner(), console).RunAsync(id, CancellationToken.None);
+        await new ApprovalPrompt(_pending, Runner(), console, codes: () => 47).RunAsync(id, CancellationToken.None);
 
         Assert.Equal([TimeSpan.FromSeconds(1), TimeSpan.FromSeconds(1)], console.Waits.Select(wait => wait.Duration));
-        Assert.All(console.Waits, wait => Assert.Contains("Read it first: Enter works in", wait.Screen));
-        Assert.All(console.Waits, wait => Assert.DoesNotContain(ApprovalScreen.ReadyKeys, wait.Screen));
+        Assert.All(console.Waits, wait => Assert.Contains("Read it first: the code to post it shows in", wait.Screen));
+        Assert.All(console.Waits, wait => Assert.DoesNotContain("47", wait.Screen));
         Assert.Equal(0, console.Waits[^1].ReadsBefore);
         Assert.True(console.Reads[0].DiscardedAfterLastDraw);
         Assert.Single(_session.FakePullRequests.CreatedThreads);
     }
 
     [Fact]
-    public async Task AnyOtherKey_PressedDuringTheCountdown_Cancels()
+    public async Task KeysTypedDuringTheCountdown_DoNotCount_EvenTheRightCode()
     {
         string id = await Save("pr", "comment", "42", "--body", "Not this");
-        var console = new ScriptedConsole(ConsoleKey.Enter) { TypedDuringWaits = [ConsoleKey.Escape] };
+        var console = new ScriptedConsole(Cancel) { TypedDuringWaits = [.. Post] };
 
-        await new ApprovalPrompt(_pending, Runner(), console).RunAsync(id, CancellationToken.None);
+        await new ApprovalPrompt(_pending, Runner(), console, codes: () => 47).RunAsync(id, CancellationToken.None);
 
         Assert.Empty(_session.FakePullRequests.CreatedThreads);
-        Assert.Empty(console.Reads);
+        Assert.Equal([ConsoleKey.Escape, ConsoleKey.Enter], console.Reads.Select(read => read.Key).Take(2));
     }
 
     [Fact]
@@ -149,10 +202,10 @@ public sealed class ApprovalPromptTests : IDisposable
         AddThread(7, CommentThreadStatus.Active);
         _session.FakePullRequests.KeepsCreated = true;
         string first = await Save("pr", "resolve", "42", "--thread", "7", "--body", "Done", "--attach", chart);
-        await Prompt(new ScriptedConsole(ConsoleKey.Enter), first);
+        await Prompt(new ScriptedConsole(Post), first);
         _session.FakePullRequests.ChangeStatusElsewhere(7, CommentThreadStatus.Active);
         string again = await Save("pr", "resolve", "42", "--thread", "7", "--body", "Done", "--attach", chart);
-        var console = new ScriptedConsole(ConsoleKey.Enter);
+        var console = new ScriptedConsole(Post);
 
         await Prompt(console, again);
 
@@ -166,7 +219,7 @@ public sealed class ApprovalPromptTests : IDisposable
     public async Task PersonMentionedByMailAndById_IsShownAndPostedOnce()
     {
         string id = await Save("work-item", "comment", "7", "--body", "Hi", "--mention", "reviewer@example.com", "--mention", Fabricated.Reviewer.Id.ToString());
-        var console = new ScriptedConsole(ConsoleKey.Enter);
+        var console = new ScriptedConsole(Post);
 
         await Prompt(console, id);
 
@@ -179,21 +232,22 @@ public sealed class ApprovalPromptTests : IDisposable
     public async Task KeysTypedBeforeAScreenWasShown_NeverDecideIt()
     {
         string id = await Save("pr", "comment", "42", "--body", "Read me first");
-        var console = new ScriptedConsole(ConsoleKey.Enter, ConsoleKey.Enter);
+        var console = new ScriptedConsole([.. Post, .. Post]);
 
         await Prompt(console, id);
 
-        Assert.All(console.Reads, read => Assert.True(read.DiscardedAfterLastDraw));
+        Assert.True(console.Reads[0].DiscardedAfterLastDraw);
+        Assert.True(console.Reads[^1].DiscardedAfterLastDraw);
     }
 
     [Fact]
     public async Task OrganizationChanged_AfterTheWriteWasRequested_CannotBePosted()
     {
         string id = await Save("work-item", "comment", "7", "--body", "Internal note");
-        var console = new ScriptedConsole(ConsoleKey.Enter);
+        var console = new ScriptedConsole(Post);
         var other = new FixedConfigurationStore { Organization = new Uri("https://dev.azure.com/second/") };
 
-        await new ApprovalPrompt(_pending, new ApprovalRunner(other, _factory, _vault, new FakeTokenOwners(), TimeProvider.System), console, enterDelaySeconds: 0)
+        await new ApprovalPrompt(_pending, new ApprovalRunner(other, _factory, _vault, new FakeTokenOwners(), TimeProvider.System), console, enterDelaySeconds: 0, codes: () => 47)
             .RunAsync(id, CancellationToken.None);
 
         Assert.Empty(_session.FakeWorkItems.Added);
@@ -211,7 +265,7 @@ public sealed class ApprovalPromptTests : IDisposable
                 _vault.Write(CredentialAccount.For(Fabricated.Organization), "someone-elses-token");
             }
         };
-        var console = new ScriptedConsole(ConsoleKey.Enter);
+        var console = new ScriptedConsole(Post);
 
         await Prompt(console, id);
 
@@ -231,7 +285,7 @@ public sealed class ApprovalPromptTests : IDisposable
                 _vault.Remove(CredentialAccount.For(Fabricated.Organization));
             }
         };
-        var console = new ScriptedConsole(ConsoleKey.Enter);
+        var console = new ScriptedConsole(Post);
 
         await Prompt(console, id);
 
@@ -244,10 +298,10 @@ public sealed class ApprovalPromptTests : IDisposable
     {
         string id = await Save("pr", "comment", "42", "--body", "Denied while open");
         int reads = 0;
-        var console = new ScriptedConsole(ConsoleKey.Enter);
+        var console = new ScriptedConsole(Post);
         var runner = new ApprovalRunner(new FixedConfigurationStore(), _factory, _vault, new FakeTokenOwners(), TimeProvider.System, rules: () => ApprovalRules.Parse(++reads >= 3 ? "pr comment=deny" : ""));
 
-        await new ApprovalPrompt(_pending, runner, console, enterDelaySeconds: 0).RunAsync(id, CancellationToken.None);
+        await new ApprovalPrompt(_pending, runner, console, enterDelaySeconds: 0, codes: () => 47).RunAsync(id, CancellationToken.None);
 
         Assert.Contains("writeDenied", console.LastScreen);
         Assert.DoesNotContain("may have reached", console.LastScreen);
@@ -257,10 +311,10 @@ public sealed class ApprovalPromptTests : IDisposable
     public async Task SliceTool_RunsOnlyItsOwnWrites()
     {
         string id = await Save("pr", "comment", "42", "--body", "Not for the work-item tool");
-        var console = new ScriptedConsole(ConsoleKey.Enter);
+        var console = new ScriptedConsole(Post);
         var workItemsOnly = new ApprovalRunner(new FixedConfigurationStore(), _factory, _vault, new FakeTokenOwners(), TimeProvider.System, resources: new HashSet<string> { "work-item" });
 
-        await new ApprovalPrompt(_pending, workItemsOnly, console, enterDelaySeconds: 0).RunAsync(id, CancellationToken.None);
+        await new ApprovalPrompt(_pending, workItemsOnly, console, enterDelaySeconds: 0, codes: () => 47).RunAsync(id, CancellationToken.None);
 
         Assert.Empty(_session.FakePullRequests.CreatedThreads);
         Assert.Contains("writeNotInThisTool", console.LastScreen);
@@ -270,7 +324,7 @@ public sealed class ApprovalPromptTests : IDisposable
     public async Task FailedPost_IsReportedAsNotPosted()
     {
         string id = await Save("work-item", "comment", "7", "--body", "Will fail");
-        var console = new ScriptedConsole(ConsoleKey.Enter);
+        var console = new ScriptedConsole(Post);
         console.BeforeKey = index =>
         {
             if (index == 0)
@@ -300,7 +354,7 @@ public sealed class ApprovalPromptTests : IDisposable
                 File.WriteAllBytes(copy, [6, 6, 6]);
             }
         };
-        var console = new ScriptedConsole(ConsoleKey.Enter);
+        var console = new ScriptedConsole(Post);
 
         await Prompt(console, id);
 
@@ -315,7 +369,7 @@ public sealed class ApprovalPromptTests : IDisposable
         string id = await Save(
             "work-item", "create", "--project", Fabricated.Project, "--type", "Bug", "--title", "Login fails", "--body", "Open the app",
             "--tag", "payments", "--field", "Microsoft.VSTS.Common.Priority=2");
-        var console = new ScriptedConsole(ConsoleKey.Enter);
+        var console = new ScriptedConsole(Post);
 
         await Prompt(console, id);
 
@@ -337,7 +391,7 @@ public sealed class ApprovalPromptTests : IDisposable
     {
         _session.FakeWorkItemEdits.Items[Fabricated.WorkItemId] = Commands.WorkItemUpdateToolTests.BugIn("New");
         string id = await Save("work-item", "update", "7", "--state", "Closed", "--reason", "Fixed");
-        var console = new ScriptedConsole(ConsoleKey.Enter);
+        var console = new ScriptedConsole(Post);
 
         await Prompt(console, id);
 
@@ -362,7 +416,7 @@ public sealed class ApprovalPromptTests : IDisposable
                 _session.FakeWorkItemEdits.Items[Fabricated.WorkItemId].Rev = 4;
             }
         };
-        var console = new ScriptedConsole(ConsoleKey.Enter);
+        var console = new ScriptedConsole(Post);
 
         await Prompt(console, id);
 
@@ -388,7 +442,7 @@ public sealed class ApprovalPromptTests : IDisposable
                 _session.FakeCreation.Active.Clear();
             }
         };
-        var console = new ScriptedConsole(ConsoleKey.Enter);
+        var console = new ScriptedConsole(Post);
 
         await Prompt(console, id);
 
@@ -416,7 +470,7 @@ public sealed class ApprovalPromptTests : IDisposable
             }
         };
 
-        await Prompt(new ScriptedConsole(ConsoleKey.Enter), id);
+        await Prompt(new ScriptedConsole(Post), id);
 
         Assert.Equal([expired], _session.FakeReviews.Requeued.Select(requeue => requeue.EvaluationId));
     }
@@ -437,7 +491,7 @@ public sealed class ApprovalPromptTests : IDisposable
                 });
             }
         };
-        var console = new ScriptedConsole(ConsoleKey.Enter);
+        var console = new ScriptedConsole(Post);
 
         await Prompt(console, id);
 
@@ -457,7 +511,7 @@ public sealed class ApprovalPromptTests : IDisposable
             }
         };
 
-        await Prompt(new ScriptedConsole(ConsoleKey.Enter), id);
+        await Prompt(new ScriptedConsole(Post), id);
 
         string posted = Assert.Single(_session.FakeWorkItems.Added).Markdown;
         Assert.Contains(Fabricated.Reviewer.Id.ToString("D").ToUpperInvariant(), posted);
@@ -492,7 +546,7 @@ public sealed class ApprovalPromptTests : IDisposable
     [Fact]
     public async Task UnknownWrite_SaysSoAndPostsNothing()
     {
-        var console = new ScriptedConsole(ConsoleKey.Enter);
+        var console = new ScriptedConsole(Post);
 
         await Prompt(console, "20260101-000000-0123abcd");
 
@@ -541,7 +595,7 @@ public sealed class ApprovalPromptTests : IDisposable
         Guid byId = Guid.Parse("00000000-0000-0000-0000-00000000c003");
         _session.FakePeople.ById[byId] = new Person(byId, "Third Person");
         string id = await Save("work-item", "comment", "7", "--body", "Hi", "--mention", "reviewer@example.com", "--mention", byId.ToString());
-        var console = new ScriptedConsole(ConsoleKey.Escape);
+        var console = new ScriptedConsole(Cancel);
 
         await Prompt(console, id);
 
@@ -581,10 +635,10 @@ public sealed class ApprovalPromptTests : IDisposable
             description = string.Join('\n', Enumerable.Repeat("long", 200))
         });
 
-        IReadOnlyList<ScreenLine> lines = ApprovalScreen.Render(Request("pullRequestCreate", "--title=Add export"), PromptStage.Ready, preview);
+        IReadOnlyList<ScreenLine> lines = ApprovalScreen.Render(Request("pullRequestCreate", "--title=Add export"), PromptStage.Ready, preview, entry: CodeEntry.New(47));
 
-        Assert.Contains("Fabricated App/Fabricated.Repo  feature/export → main", lines[^2].Text);
-        Assert.Equal(ApprovalScreen.ReadyKeys, lines[^1].Text);
+        Assert.Contains("Fabricated App/Fabricated.Repo  feature/export → main", lines[^8].Text);
+        Assert.Equal(ApprovalScreen.PostKeys("47"), lines[^2].Text);
     }
 
     [Fact]
@@ -672,7 +726,7 @@ public sealed class ApprovalPromptTests : IDisposable
             ]
         });
         string id = await Save("pr", "resolve", "42", "--thread", "87");
-        var console = new ScriptedConsole(ConsoleKey.Escape);
+        var console = new ScriptedConsole(Cancel);
 
         await Prompt(console, id);
 
@@ -688,7 +742,7 @@ public sealed class ApprovalPromptTests : IDisposable
     {
         AddThread(7, CommentThreadStatus.Active);
         string id = await Save("pr", "reply", "42", "--thread", "7", "--body", "Renamed.");
-        var console = new ScriptedConsole(ConsoleKey.Escape);
+        var console = new ScriptedConsole(Cancel);
 
         await Prompt(console, id);
 
@@ -700,7 +754,7 @@ public sealed class ApprovalPromptTests : IDisposable
     {
         _session.FakePullRequests.KeepsCreated = true;
         string id = await Save("pr", "comment", "42", "--body", "How to test: run the uploader against a throttled endpoint.", "--resolved");
-        var console = new ScriptedConsole(ConsoleKey.Enter);
+        var console = new ScriptedConsole(Post);
 
         await Prompt(console, id);
 
@@ -719,10 +773,10 @@ public sealed class ApprovalPromptTests : IDisposable
         _session.FakePullRequests.KeepsCreated = true;
         _session.FakePullRequests.UpdateThreadFailure = new OperationCanceledException();
         string first = await Save("pr", "comment", "42", "--body", "How to test.", "--resolved", "--key", "how-to-test");
-        await Prompt(new ScriptedConsole(ConsoleKey.Enter), first);
+        await Prompt(new ScriptedConsole(Post), first);
         _session.FakePullRequests.UpdateThreadFailure = null;
         string again = await Save("pr", "comment", "42", "--body", "How to test.", "--resolved", "--key", "how-to-test");
-        var console = new ScriptedConsole(ConsoleKey.Enter);
+        var console = new ScriptedConsole(Post);
 
         await Prompt(console, again);
 
@@ -739,7 +793,7 @@ public sealed class ApprovalPromptTests : IDisposable
         _session.FakePullRequests.KeepsCreated = true;
         _session.FakePullRequests.UpdateThreadFailure = new OperationCanceledException();
         string first = await Save("pr", "comment", "42", "--body", "How to test.", "--resolved", "--key", "note");
-        await Prompt(new ScriptedConsole(ConsoleKey.Enter), first);
+        await Prompt(new ScriptedConsole(Post), first);
         _session.FakePullRequests.UpdateThreadFailure = null;
         string again = await Save("pr", "comment", "42", "--body", "Different wording nobody was shown.", "--resolved", "--key", "note");
         int sessions = 0;
@@ -751,7 +805,7 @@ public sealed class ApprovalPromptTests : IDisposable
                 _session.FakePullRequests.Threads.Clear();
             }
         };
-        var console = new ScriptedConsole(ConsoleKey.Enter);
+        var console = new ScriptedConsole(Post);
 
         await Prompt(console, again);
 
@@ -769,10 +823,10 @@ public sealed class ApprovalPromptTests : IDisposable
         string file = Path.Combine(_root, "steps.txt");
         File.WriteAllText(file, "1. Run it.");
         string first = await Save("pr", "comment", "42", "--body", "How to test.", "--attach", file, "--resolved");
-        await Prompt(new ScriptedConsole(ConsoleKey.Enter), first);
+        await Prompt(new ScriptedConsole(Post), first);
         _session.FakePullRequests.UpdateThreadFailure = null;
         string again = await Save("pr", "comment", "42", "--body", "How to test.", "--attach", file, "--resolved");
-        var console = new ScriptedConsole(ConsoleKey.Enter);
+        var console = new ScriptedConsole(Post);
 
         await Prompt(console, again);
 
@@ -785,7 +839,7 @@ public sealed class ApprovalPromptTests : IDisposable
     public async Task VoteAndRequeue_NameThePullRequestByTitle()
     {
         string vote = await Save("pr", "vote", "42", "--vote", "approve");
-        var voting = new ScriptedConsole(ConsoleKey.Escape);
+        var voting = new ScriptedConsole(Cancel);
         await Prompt(voting, vote);
         _session.FakeReviews.Evaluations.AddRange(
         [
@@ -793,7 +847,7 @@ public sealed class ApprovalPromptTests : IDisposable
             FakePullRequestReviewClient.Build(Guid.Parse("00000000-0000-0000-0000-00000000e002"), PolicyEvaluationStatus.Approved, """{"isExpired":true,"buildId":502}""", "Lint")
         ]);
         string requeue = await Save("pr", "requeue", "42");
-        var requeueing = new ScriptedConsole(ConsoleKey.Escape);
+        var requeueing = new ScriptedConsole(Cancel);
         await Prompt(requeueing, requeue);
 
         Assert.Contains($"  Pull request: {Fabricated.PullRequestTitle}\n  Vote: ", voting.Screens[1]);
@@ -805,12 +859,17 @@ public sealed class ApprovalPromptTests : IDisposable
     public async Task WorkItemComment_NamesTheWorkItemByTitle()
     {
         string id = await Save("work-item", "comment", "7", "--body", "Seen it.");
-        var console = new ScriptedConsole(ConsoleKey.Escape);
+        var console = new ScriptedConsole(Cancel);
 
         await Prompt(console, id);
 
         Assert.Contains($"  Work item: {Fabricated.WorkItemTitle}\n  \n  Seen it.", console.Screens[1]);
     }
+
+    /// <summary>The keys that post a write whose code is 47, the code every window in these tests shows.</summary>
+    private static readonly ConsoleKey[] Post = [ConsoleKey.D4, ConsoleKey.D7, ConsoleKey.Enter];
+
+    private static readonly ConsoleKey[] Cancel = [ConsoleKey.Escape, ConsoleKey.Enter];
 
     private static ApprovalRequest Request(string kind, params string[] arguments) =>
         new("20260101-000000-0123abcd", kind, arguments, Fabricated.Organization, DateTimeOffset.UnixEpoch);
@@ -828,7 +887,7 @@ public sealed class ApprovalPromptTests : IDisposable
 
     /// <summary>The window without its pause before Enter counts, which <see cref="Enter_CountsOnlyAfterTheWriteWasShownForTwoSeconds"/> covers.</summary>
     private Task Prompt(ScriptedConsole console, string id) =>
-        new ApprovalPrompt(_pending, Runner(), console, enterDelaySeconds: 0).RunAsync(id, CancellationToken.None);
+        new ApprovalPrompt(_pending, Runner(), console, enterDelaySeconds: 0, codes: () => 47).RunAsync(id, CancellationToken.None);
 
     private ApprovalRunner Runner() => new(new FixedConfigurationStore(), _factory, _vault, new FakeTokenOwners(), TimeProvider.System);
 
@@ -863,7 +922,7 @@ public sealed class ApprovalPromptTests : IDisposable
         }
     }
 
-    /// <summary>Returns its keys in order, then Escape. Records every screen and whether typed-ahead keys were dropped before each read.</summary>
+    /// <summary>Returns its keys in order, then Esc and Enter, which cancel, again and again. Records every screen and whether typed-ahead keys were dropped before each read.</summary>
     private sealed class ScriptedConsole(params ConsoleKey[] keys) : IApprovalConsole
     {
         private int _next;
@@ -882,7 +941,7 @@ public sealed class ApprovalPromptTests : IDisposable
         public ConsoleKeyInfo ReadKey()
         {
             BeforeKey?.Invoke(_next);
-            ConsoleKey key = _next < keys.Length ? keys[_next] : ConsoleKey.Escape;
+            ConsoleKey key = _next < keys.Length ? keys[_next] : (_next - keys.Length) % 2 == 0 ? ConsoleKey.Escape : ConsoleKey.Enter;
             _next++;
             Reads.Add((key, _discardedSinceDraw));
             return new ConsoleKeyInfo('\0', key, false, false, false);

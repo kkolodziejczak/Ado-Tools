@@ -47,7 +47,7 @@ ado-write-pr vote 412 --vote approve --compact
 
 ## Approving writes
 
-By default every write opens a window of its own showing its dry run: press Enter to post it (Enter counts after a two-second countdown), or any other key to cancel. The window is a console on Windows, Terminal on macOS, and on Linux a desktop terminal (`x-terminal-emulator`, `gnome-terminal`, `konsole`, `xfce4-terminal` or `xterm`). Where none can open, for example over SSH, the write is refused with `approvalWindowUnavailable`. `--dry-run` never waits. An agent running shell commands can't approve: the window refuses redirected input (`consoleRequired`).
+By default every write opens a window of its own showing its dry run: type the two-digit code it shows and press Enter to post it (the code shows after a two-second countdown), or press Esc and then Enter to cancel. The window is a console on Windows, Terminal on macOS, and on Linux a desktop terminal (`x-terminal-emulator`, `gnome-terminal`, `konsole`, `xfce4-terminal` or `xterm`). Where none can open, for example over SSH, the write is refused with `approvalWindowUnavailable`. `--dry-run` never waits. An agent running shell commands can't approve: the window refuses redirected input (`consoleRequired`).
 
 An administrator decides per command, for everyone on the machine, whether a write asks (the default), posts at once (`allow`) or is refused (`deny`), using the machine-level `ADO_WRITE_APPROVAL` variable on Windows or `/etc/ado-tools/approval` on Linux and macOS. `off` allows every write.
 

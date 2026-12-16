@@ -29,20 +29,37 @@ public sealed class SystemApprovalConsole : IApprovalConsole
         Console.Clear();
         foreach (ScreenLine line in lines)
         {
-            if (line.Tone != ScreenTone.Normal)
+            int accent = line.Accent is { Length: > 0 } part ? line.Text.IndexOf(part, StringComparison.Ordinal) : -1;
+            if (accent < 0)
             {
-                Console.ForegroundColor = line.Tone switch
-                {
-                    ScreenTone.Dim => ConsoleColor.DarkGray,
-                    ScreenTone.Warning => ConsoleColor.Yellow,
-                    ScreenTone.Posted => ConsoleColor.Green,
-                    _ => ConsoleColor.Red
-                };
+                Write(line.Text, line.Tone);
+            }
+            else
+            {
+                Write(line.Text[..accent], line.Tone);
+                Write(line.Accent!, ScreenTone.Code);
+                Write(line.Text[(accent + line.Accent!.Length)..], line.Tone);
             }
 
-            Console.Write(line.Text);
-            Console.ResetColor();
             Console.WriteLine();
         }
+    }
+
+    private static void Write(string text, ScreenTone tone)
+    {
+        if (tone != ScreenTone.Normal)
+        {
+            Console.ForegroundColor = tone switch
+            {
+                ScreenTone.Dim => ConsoleColor.DarkGray,
+                ScreenTone.Warning => ConsoleColor.Yellow,
+                ScreenTone.Posted => ConsoleColor.Green,
+                ScreenTone.Code => ConsoleColor.Cyan,
+                _ => ConsoleColor.Red
+            };
+        }
+
+        Console.Write(text);
+        Console.ResetColor();
     }
 }

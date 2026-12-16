@@ -2,7 +2,7 @@
 
 ## Approving writes
 
-By default every write waits for your approval. An agent's `ado-write` command doesn't post on its own: it saves the write, opens a terminal window for it, and returns. You read what will be sent and press Enter to post it, or press any other key to cancel.
+By default every write waits for your approval. An agent's `ado-write` command doesn't post on its own: it saves the write, opens a terminal window for it, and returns. You read what will be sent, then type the two-digit code the window shows and press Enter to post it, or press Esc and then Enter to cancel.
 
 ```mermaid
 flowchart TD
@@ -10,10 +10,10 @@ flowchart TD
     B --> C["Agent gets pendingApproval<br/>and carries on"]
     B --> D["The window shows the dry run"]
     D --> E{"You"}
-    E -->|"Enter"| F["Dry run again: unchanged?"]
+    E -->|"code + Enter"| F["Dry run again: unchanged?"]
     F -->|"yes"| G["Posted with your token"]
     F -->|"no"| D
-    E -->|"any other key"| H["Cancelled, nothing posted"]
+    E -->|"Esc, then Enter"| H["Cancelled, nothing posted"]
 ```
 
 ```text
@@ -24,7 +24,7 @@ Each write opens a window of its own: a console on Windows, Terminal on macOS, a
 
 The window shows the organization, who it posts as, the agent that asked (`--agent`), and the write as a dry run sees it: the title of the pull request or work item it acts on, the thread a reply or status change acts on (where it is attached, its first and last comment cut to 100 characters, and how many are between), comment text with its footer, line range, people mentioned by name, attachments with their SHA-256 prefix, the vote, the thread status, each build with its evaluation ID, build ID and status, a new pull request's repository, branches, reviewers, work items and draft flag, a new work item's type, title, project, area, sprint, state, assignee, tags, parent, pull requests, fields and the field its body goes to, or a work item's current and new state. The line next to the keys repeats the target (and for a new pull request, its repository and branches) so long text can't scroll them out of sight. Any control, format or invisible character in text the agent chose is drawn as a code such as `^[`, `<U+202E>` or `<U+FE0F>`, so it can't disguise itself.
 
-Enter works only after the dry run succeeds and a two-second countdown finishes, so an Enter meant for another window can't post something you haven't read. An Enter pressed during loading or the countdown is ignored; any other key pressed then cancels the write. Before posting, the window runs the dry run again. If anything changed since you read it (for example, someone resolved the thread), it shows the updated preview and starts the countdown again. When the dry run plans no change (the pull request, work item or comment already exists, the status, state or vote is already set, or no build needs a requeue), the window says so and Enter sends nothing.
+The code shows only after the dry run succeeds and a two-second countdown finishes. It is a new random number from 10 to 99 for every write and every changed preview, drawn in large cyan digits, and it appears only in the window, never in what the agent gets back. Keys typed before it appears are dropped, so nothing typed for another window counts, not even the right code. Typing the code and pressing Enter posts; a wrong code clears the entry and cancels nothing; Backspace corrects a digit; Esc and then Enter cancels; any other key does nothing, so no single stray key decides a write. Before posting, the window runs the dry run again. If anything changed since you read it (for example, someone resolved the thread), it shows the updated preview with a new code and starts the countdown again. When the dry run plans no change (the pull request, work item or comment already exists, the status, state or vote is already set, or no build needs a requeue), the window says so and posting sends nothing.
 
 The post keeps what the dry run resolved: a new pull request's target branch, the builds a requeue showed, the resolved people for mentions or reviewers, the comment's or new work item's duplicate key, the checked configuration, and the token. It sends nothing if the token was replaced or removed meanwhile, for example by `auth login` or `auth logout` (`tokenChanged`), if an attached file's bytes changed since you read them (`attachmentChanged`) a line comment's pull request received a new iteration (`iterationChanged`), or a work item whose state changes was edited since you read it (`workItemChanged`). Afterwards it shows the outcome (such as `created`, `updated`, `voted`, `changed`, `requeued`, or `duplicate`, plus the reply's outcome after a resolve) with the link, or explains why it wasn't posted. Closing the window deletes the pending write so it is never offered twice. A write no window claims within five minutes is never shown, and one left behind by a killed window or command is deleted a day later; a window that stays open keeps its write.
 

@@ -13,10 +13,14 @@ public enum ScreenTone
     Dim,
     Warning,
     Posted,
-    Failed
+    Failed,
+
+    /// <summary>The code that posts a write, drawn to stand out.</summary>
+    Code
 }
 
-public sealed record ScreenLine(string Text, ScreenTone Tone = ScreenTone.Normal);
+/// <summary>One line of the window. <see cref="Accent"/> is a part of the text drawn in the <see cref="ScreenTone.Code"/> tone.</summary>
+public sealed record ScreenLine(string Text, ScreenTone Tone = ScreenTone.Normal, string? Accent = null);
 
 /// <summary>Where the window is with its one write.</summary>
 public enum PromptStage
@@ -51,13 +55,15 @@ public enum PromptStage
 /// </summary>
 public static class ApprovalScreen
 {
-    public const string ReadyKeys = "[Enter] post as you    [any other key] cancel, nothing is posted";
+    /// <summary>The keys that post or cancel a write whose code is <paramref name="code"/>.</summary>
+    public static string PostKeys(string code) => $"To post, type {code} and press Enter.    To cancel, press Esc, then Enter.";
     public const string CloseKey = "[any key] close";
 
     /// <param name="preview">The dry-run envelope; null while it loads.</param>
     /// <param name="note">The error of a failed dry run or post, or what a posted write did.</param>
-    /// <param name="enterIn">Seconds before Enter counts, while the write is shown to be read first.</param>
-    public static IReadOnlyList<ScreenLine> Render(ApprovalRequest request, PromptStage stage, JsonElement? preview, string? note = null, int enterIn = 0)
+    /// <param name="enterIn">Seconds before the code is shown, while the write is shown to be read first.</param>
+    /// <param name="entry">The code to type and what was typed, once the write was read.</param>
+    public static IReadOnlyList<ScreenLine> Render(ApprovalRequest request, PromptStage stage, JsonElement? preview, string? note = null, int enterIn = 0, CodeEntry? entry = null)
     {
         var lines = new List<ScreenLine>
         {
@@ -80,7 +86,7 @@ public static class ApprovalScreen
 
         if (stage is PromptStage.Ready or PromptStage.Changed && preview is { } planned && request.Pinned(planned) is null)
         {
-            lines.Add(new("Nothing would change: it already exists, is already set, or no build needs a requeue. Enter sends nothing.", ScreenTone.Warning));
+            lines.Add(new("Nothing would change: it already exists, is already set, or no build needs a requeue. Posting sends nothing.", ScreenTone.Warning));
             lines.Add(new(string.Empty));
         }
 
@@ -98,8 +104,9 @@ public static class ApprovalScreen
         lines.Add(new($"{Describe(request, preview)}{destination} · {request.Organization}", ScreenTone.Dim));
         lines.AddRange(stage switch
         {
-            PromptStage.Ready or PromptStage.Changed when enterIn > 0 => [new ScreenLine($"Read it first: Enter works in {enterIn}…    [any other key] cancel, nothing is posted", ScreenTone.Dim)],
-            PromptStage.Ready or PromptStage.Changed => [new ScreenLine(ReadyKeys)],
+            PromptStage.Ready or PromptStage.Changed when entry is null =>
+                [new ScreenLine($"Read it first: the code to post it shows in {Math.Max(enterIn, 1)}…", ScreenTone.Dim)],
+            PromptStage.Ready or PromptStage.Changed => CodeLines(entry),
             PromptStage.Posting => [new ScreenLine("Checking it is unchanged, then posting…", ScreenTone.Dim)],
             PromptStage.Posted => [new ScreenLine($"Done: {note}", ScreenTone.Posted), new ScreenLine(CloseKey)],
             PromptStage.Refused =>
@@ -117,6 +124,28 @@ public static class ApprovalScreen
             _ => []
         });
         return [.. lines.Select(line => line with { Text = Printable(line.Text) })];
+    }
+
+    /// <summary>
+    /// The code in large digits, the keys, a wrong code typed last, and what is typed now. Nothing here
+    /// comes from the agent.
+    /// </summary>
+    private static IEnumerable<ScreenLine> CodeLines(CodeEntry entry)
+    {
+        yield return new(string.Empty);
+        foreach (string row in BigDigits.Rows(entry.Code))
+        {
+            yield return new("  " + row, ScreenTone.Code);
+        }
+
+        yield return new(string.Empty);
+        if (entry.Wrong is { } wrong)
+        {
+            yield return new($"Code {wrong} is not {entry.Code}. Type it again.", ScreenTone.Failed);
+        }
+
+        yield return new(PostKeys(entry.Code), Accent: entry.Code);
+        yield return new($"Code: {entry.Typed}_" + (entry.CancelArmed ? "    Esc pressed: Enter cancels, any other key goes back." : string.Empty));
     }
 
     /// <summary>A screen with one message, for a write that cannot be shown.</summary>

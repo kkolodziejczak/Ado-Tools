@@ -145,17 +145,17 @@ These post nothing. Use the real pull request and work item from section 1.
 
 ### Optional real writes (only on the sandbox targets, and only with the person's agreement)
 
-Each write opens its own approval window and posts when the person presses Enter.
+Each write opens its own approval window and posts when the person types the code it shows and presses Enter.
 
 | # | Scenario | Command | What to check |
 | --- | --- | --- | --- |
-| X1 | Post and retry | Run W1 without `--dry-run` on the sandbox PR and post it with Enter in its window, then run exactly the same command again and post it too | The first window shows the comment's URL; the second post finds it (`duplicate`); one comment in the portal |
+| X1 | Post and retry | Run W1 without `--dry-run` on the sandbox PR and post it with its code in its window, then run exactly the same command again and post it too | The first window shows the comment's URL; the second post finds it (`duplicate`); one comment in the portal |
 | X2 | Attachment | `ado-write-work-item comment <sandbox-wi> --body "Field test" --agent "<agent>" --attach <a small png>` | The image shows inline in the comment and appears in the work item's Attachments |
 | X3 | Reply | W3 without `--dry-run`, on X1's thread | The reply appears in that thread |
 | X4 | Requeue | `ado-write-pr requeue <sandbox-pr>` when a build policy is expired | A new build is queued; running builds are left alone |
-| X5 | Vote round trip | `vote --vote wait-for-author`, then `vote --vote none`, each posted with Enter in its window | The portal shows each vote; the second run leaves no vote |
-| X6 | Create and retry | W11 without `--dry-run` with `--parent <sandbox-wi>`, posted with Enter, then exactly the same command again | The first window shows the new item's URL; it sits under the sandbox item, Repro Steps renders as Markdown, and `markerKept` is `true`; the second run returns `existing`; one item in the portal |
-| X7 | State change | W12 without `--dry-run` on X6's item, posted with Enter | The portal shows the new state; running it again returns `unchanged` |
+| X5 | Vote round trip | `vote --vote wait-for-author`, then `vote --vote none`, each posted with its code in its window | The portal shows each vote; the second run leaves no vote |
+| X6 | Create and retry | W11 without `--dry-run` with `--parent <sandbox-wi>`, posted with its code, then exactly the same command again | The first window shows the new item's URL; it sits under the sandbox item, Repro Steps renders as Markdown, and `markerKept` is `true`; the second run returns `existing`; one item in the portal |
+| X7 | State change | W12 without `--dry-run` on X6's item, posted with its code | The portal shows the new state; running it again returns `unchanged` |
 
 ## 6. Cleanup
 
