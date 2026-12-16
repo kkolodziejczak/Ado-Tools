@@ -274,10 +274,9 @@ internal sealed class WriteCommandContext(
     {
         BatchStore batches = approval.Batches ?? throw new InvalidOperationException("A write with --batch needs somewhere to keep its batch.");
         ApprovalRequest request;
-        int item;
         try
         {
-            (request, item) = await batches.AddAsync(batchId, kind, parseResult, target.Body, organization, cancellationToken);
+            request = batches.Stage(batchId, kind, parseResult, target.Body, organization);
         }
         catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
         {
@@ -285,12 +284,29 @@ internal sealed class WriteCommandContext(
         }
 
         var runner = new ApprovalRunner(services.ConfigurationStore, sessionFactory, services.CredentialVault, services.TokenOwners, services.TimeProvider, rules: () => approval.Rules);
-        (JsonElement preview, int exitCode) = await runner.RunWithExitCodeAsync(request, preview: true, cancellationToken);
-        if (ApprovalPreview.Error(preview) is not null)
+        JsonElement preview;
+        int exitCode;
+        int item;
+        try
         {
-            await batches.RemoveAsync(batchId, request.Id, CancellationToken.None);
-            await services.JsonOutput.WriteAsync(preview, compact, CancellationToken.None);
-            return exitCode == ExitCodes.Success ? ExitCodes.Error : exitCode;
+            (preview, exitCode) = await runner.RunWithExitCodeAsync(request, preview: true, cancellationToken);
+            if (ApprovalPreview.Error(preview) is not null)
+            {
+                batches.Discard(batchId, request.Id);
+                await services.JsonOutput.WriteAsync(
+                    ApprovalPreview.RefusedBeforeSending(preview) ? RefusalEnvelope(kind, preview) : (object)preview,
+                    compact,
+                    CancellationToken.None);
+                return exitCode == ExitCodes.Success ? ExitCodes.Error : exitCode;
+            }
+
+            item = await batches.PublishAsync(batchId, request.Id, cancellationToken);
+        }
+        catch
+        {
+            // A write whose dry run didn't finish, or that came too late for the batch, is never part of it.
+            batches.Discard(batchId, request.Id);
+            throw;
         }
 
         var envelope = new SearchEnvelope<BatchedWriteDocument>(
@@ -303,6 +319,16 @@ internal sealed class WriteCommandContext(
             []);
         await services.JsonOutput.WriteAsync(envelope, compact, CancellationToken.None);
         return ExitCodes.Success;
+    }
+
+    /// <summary>A refusal of the runner's own, such as a configuration that changed meanwhile, as the error envelope every command returns.</summary>
+    private SearchEnvelope<object> RefusalEnvelope(string kind, JsonElement refusal)
+    {
+        JsonElement error = refusal.GetProperty("errors")[0];
+        return SearchEnvelopeFactory.Error(
+            kind,
+            [new SearchError("approval", null, error.GetProperty("code").GetString() ?? "refused", error.GetProperty("message").GetString() ?? string.Empty, false)],
+            services.TimeProvider.GetUtcNow());
     }
 
     /// <summary>A refused token's error names the scopes this command needs and the login that replaces the token.</summary>

@@ -21,6 +21,7 @@ public sealed class BatchTests : IDisposable
     private readonly Clock _clock = new();
     private readonly BatchStore _batches;
     private readonly BatchWindow _window;
+    private readonly FixedConfigurationStore _configuration = new();
     private string _rules = string.Empty;
 
     public BatchTests()
@@ -92,6 +93,102 @@ public sealed class BatchTests : IDisposable
         Assert.Equal(ExitCodes.NotFound, exitCode);
         Assert.Equal("threadNotFound", envelope.GetProperty("errors")[0].GetProperty("code").GetString());
         Assert.Empty((await Run("batch", "show", batch)).Envelope.GetProperty("results")[0].GetProperty("items").EnumerateArray());
+    }
+
+    [Fact]
+    public async Task AWriteWhoseDryRunIsStopped_IsNotLeftInTheBatch()
+    {
+        string batch = await CreateAsync();
+        _session.FakePullRequests.LookupDelay = TimeSpan.FromSeconds(30);
+        using var stop = new CancellationTokenSource(TimeSpan.FromMilliseconds(300));
+
+        (int exitCode, _) = await Run(stop.Token, "pr", "reply", "42", "--thread", "7", "--body", "Stopped.", "--batch", batch);
+
+        _session.FakePullRequests.LookupDelay = TimeSpan.Zero;
+        Assert.NotEqual(ExitCodes.Success, exitCode);
+        Assert.Empty((await Run("batch", "show", batch)).Envelope.GetProperty("results")[0].GetProperty("items").EnumerateArray());
+    }
+
+    [Fact]
+    public async Task AWriteStillInItsDryRunWhenTheBatchIsSubmitted_NeverJoinsIt()
+    {
+        string batch = await CreateAsync();
+        await Run("pr", "comment", "42", "--body", "In time.", "--batch", batch);
+        _session.FakePullRequests.LookupDelay = TimeSpan.FromMilliseconds(600);
+        Task<(int ExitCode, JsonElement Envelope)> late = Run("pr", "comment", "42", "--body", "Too late.", "--batch", batch);
+        await Task.Delay(200);
+        _session.FakePullRequests.LookupDelay = TimeSpan.Zero;
+
+        await Run("batch", "submit", batch);
+        (int exitCode, JsonElement envelope) = await late;
+
+        Assert.Equal("batchSubmitted", envelope.GetProperty("errors")[0].GetProperty("code").GetString());
+        Assert.Equal(ExitCodes.InvalidInputOrConfiguration, exitCode);
+        IReadOnlyList<ApprovalRequest?> shown = Assert.IsAssignableFrom<IReadOnlyList<ApprovalRequest?>>(_batches.Claim(batch));
+        Assert.Contains("In time.", Assert.Single(shown)!.Option("--body"));
+    }
+
+    [Fact]
+    public async Task ARefusalOfTheDryRunItself_ComesBackAsTheCommandsErrorEnvelope()
+    {
+        string batch = await CreateAsync();
+        int loads = 0;
+        _configuration.AfterLoad = () =>
+        {
+            if (++loads == 1)
+            {
+                _configuration.Organization = new Uri("https://dev.azure.com/second/");
+            }
+        };
+
+        (int exitCode, JsonElement envelope) = await Run("pr", "comment", "42", "--body", "Moved.", "--batch", batch);
+
+        Assert.Equal(ExitCodes.Error, exitCode);
+        Assert.Equal("pullRequestComment", envelope.GetProperty("kind").GetString());
+        Assert.Equal("error", envelope.GetProperty("status").GetString());
+        Assert.Equal("organizationChanged", envelope.GetProperty("errors")[0].GetProperty("code").GetString());
+        Assert.False(envelope.TryGetProperty("refusedBeforeSending", out _));
+    }
+
+    [Fact]
+    public async Task TheWindow_KeepsWhatHappenedAfterEachWrite_AndMarksAWriteBeingSentUncertain()
+    {
+        string batch = await CreateAsync();
+        await Run("pr", "comment", "42", "--body", "First.", "--batch", batch);
+        await Run("pr", "comment", "42", "--body", "Second.", "--batch", batch);
+        await Run("batch", "submit", batch);
+        BatchDocument? whilePosting = null;
+        int sessions = 0;
+        _factory.BeforeSession = _ =>
+        {
+            // Each write: its dry run, the check before posting, then the post. The sixth is the second post.
+            if (++sessions == 6)
+            {
+                whilePosting = _batches.Show(batch);
+            }
+        };
+
+        await Prompt(new ScriptedConsole([.. ApprovalKeys.Post, .. ApprovalKeys.Post]), batch);
+
+        Assert.NotNull(whilePosting);
+        Assert.Equal("inWindow", whilePosting.State);
+        Assert.Equal(["posted", "uncertain"], whilePosting.Items.Select(item => item.State));
+    }
+
+    [Fact]
+    public async Task ABatchWhoseWindowDied_SaysSo_AndItsUnshownWritesWereNotShown()
+    {
+        string batch = await CreateAsync();
+        await Run("pr", "comment", "42", "--body", "Never shown.", "--batch", batch);
+        await Run("batch", "submit", batch);
+        Assert.NotNull(_batches.Claim(batch));
+        File.WriteAllText(Path.Combine(_batches.Directory, batch, "claim"), "window:2147483647");
+
+        JsonElement shown = (await Run("batch", "show", batch)).Envelope.GetProperty("results")[0];
+
+        Assert.Equal("closed", shown.GetProperty("state").GetString());
+        Assert.Equal("notShown", shown.GetProperty("items")[0].GetProperty("state").GetString());
+        Assert.Null(_batches.Claim(batch));
     }
 
     [Theory]
@@ -293,11 +390,13 @@ public sealed class BatchTests : IDisposable
     private ApprovalRunner Runner(Func<ApprovalRules>? rules = null) =>
         new(new FixedConfigurationStore(), _factory, _vault, new FakeTokenOwners(), TimeProvider.System, rules: rules);
 
-    private async Task<(int ExitCode, JsonElement Envelope)> Run(params string[] args)
+    private Task<(int ExitCode, JsonElement Envelope)> Run(params string[] args) => Run(CancellationToken.None, args);
+
+    private async Task<(int ExitCode, JsonElement Envelope)> Run(CancellationToken cancellationToken, params string[] args)
     {
         var output = new StringWriter();
         int exitCode = await new ToolComposition(
-                new FixedConfigurationStore(),
+                _configuration,
                 new JsonOutput(output),
                 TimeProvider.System,
                 credentialVault: _vault,
@@ -310,7 +409,7 @@ public sealed class BatchTests : IDisposable
                     WorkItemWriteModule.Create(_factory, WriteApproval.Required(_pending, _window, ApprovalRules.Parse(_rules), _batches)),
                     BatchModule.Create(_batches, _window)
                 ])
-            .InvokeAsync([.. args, "--compact"], CancellationToken.None);
+            .InvokeAsync([.. args, "--compact"], cancellationToken);
         return (exitCode, JsonDocument.Parse(output.ToString()).RootElement.Clone());
     }
 

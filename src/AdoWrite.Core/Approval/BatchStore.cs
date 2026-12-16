@@ -21,6 +21,7 @@ public sealed class BatchStore(string directory, TimeProvider timeProvider) : IW
     private const string SubmittedFile = "submitted";
     private const string ClaimFile = "claim";
     private const string OutcomesFile = "outcomes.json";
+    private const string FinishedFile = "finished";
     private const string ClaimedByWindow = "window:";
     private const string Withdrawn = "withdrawn";
 
@@ -57,31 +58,32 @@ public sealed class BatchStore(string directory, TimeProvider timeProvider) : IW
 
     /// <summary>
     /// Freezes the parsed write into the open batch <paramref name="id"/>, as a pending write is frozen,
-    /// and returns it with its number in the batch, from 1.
+    /// without making it part of the batch yet: only <see cref="PublishAsync"/> lists it, so a window
+    /// never sees a write whose dry run hasn't succeeded.
     /// </summary>
-    internal async Task<(ApprovalRequest Request, int Item)> AddAsync(
-        string id,
-        string kind,
-        ParseResult parseResult,
-        string? body,
-        Uri organization,
-        CancellationToken cancellationToken)
+    internal ApprovalRequest Stage(string id, string kind, ParseResult parseResult, string? body, Uri organization)
     {
-        using IDisposable batchLock = await LockAsync(id, cancellationToken);
         RequireOpen(id);
-        ApprovalRequest request = Items(id).Save(kind, parseResult, body, organization);
-        List<string> order = [.. ReadOrder(id), request.Id];
-        File.WriteAllText(Path.Combine(Folder(id), OrderFile), JsonSerializer.Serialize(order, JsonOptions));
-        return (request, order.Count);
+        return Items(id).Save(kind, parseResult, body, organization);
     }
 
-    /// <summary>Takes a write back out of the open batch, for example because its dry run failed.</summary>
-    internal async Task RemoveAsync(string id, string requestId, CancellationToken cancellationToken)
+    /// <summary>Makes a staged write part of the batch, if it is still open, and returns its number in it, from 1, which never changes.</summary>
+    internal async Task<int> PublishAsync(string id, string requestId, CancellationToken cancellationToken)
     {
         using IDisposable batchLock = await LockAsync(id, cancellationToken);
         RequireOpen(id);
-        File.WriteAllText(Path.Combine(Folder(id), OrderFile), JsonSerializer.Serialize(ReadOrder(id).Where(item => item != requestId).ToList(), JsonOptions));
-        Items(id).Delete(requestId);
+        List<string> order = [.. ReadOrder(id), requestId];
+        File.WriteAllText(Path.Combine(Folder(id), OrderFile), JsonSerializer.Serialize(order, JsonOptions));
+        return order.Count;
+    }
+
+    /// <summary>Deletes a staged write that never became part of the batch, for example because its dry run failed.</summary>
+    internal void Discard(string id, string requestId)
+    {
+        if (IsValidId(id) && !ReadOrder(id).Contains(requestId, StringComparer.Ordinal))
+        {
+            Items(id).Delete(requestId);
+        }
     }
 
     /// <summary>Closes the batch to additions and marks it for one window; returns how many writes it has.</summary>
@@ -122,6 +124,18 @@ public sealed class BatchStore(string directory, TimeProvider timeProvider) : IW
         return [.. ReadOrder(id).Select(items.Load)];
     }
 
+    /// <summary>
+    /// Keeps what happened to each write so far, while the window still shows the batch, so a window that
+    /// is killed leaves them behind. A write about to be sent is recorded as uncertain first.
+    /// </summary>
+    public void Record(string id, IReadOnlyList<BatchItemOutcome> outcomes)
+    {
+        if (IsValidId(id) && System.IO.Directory.Exists(Folder(id)))
+        {
+            File.WriteAllText(Path.Combine(Folder(id), OutcomesFile), JsonSerializer.Serialize(outcomes, JsonOptions));
+        }
+    }
+
     /// <summary>Keeps what happened to each write and deletes the writes, so none can be posted again.</summary>
     public void Finish(string id, IReadOnlyList<BatchItemOutcome> outcomes)
     {
@@ -130,7 +144,8 @@ public sealed class BatchStore(string directory, TimeProvider timeProvider) : IW
             return;
         }
 
-        File.WriteAllText(Path.Combine(Folder(id), OutcomesFile), JsonSerializer.Serialize(outcomes, JsonOptions));
+        Record(id, outcomes);
+        File.WriteAllText(Path.Combine(Folder(id), FinishedFile), timeProvider.GetUtcNow().ToString("O", CultureInfo.InvariantCulture));
         string items = Path.Combine(Folder(id), ItemsFolder);
         if (System.IO.Directory.Exists(items))
         {
@@ -142,19 +157,31 @@ public sealed class BatchStore(string directory, TimeProvider timeProvider) : IW
     public BatchDocument Show(string id)
     {
         BatchFileContent batch = ReadBatch(id);
-        PendingWrites items = Items(id);
-        IReadOnlyList<BatchItemOutcome>? outcomes = ReadOutcomes(id);
-        string state = outcomes is not null ? BatchStates.Done
-            : File.Exists(Path.Combine(Folder(id), ClaimFile)) ? (File.ReadAllText(Path.Combine(Folder(id), ClaimFile)) == Withdrawn ? BatchStates.Withdrawn : BatchStates.InWindow)
+        string claim = Path.Combine(Folder(id), ClaimFile);
+        string state = File.Exists(Path.Combine(Folder(id), FinishedFile)) ? BatchStates.Done
+            : File.Exists(claim) ? File.ReadAllText(claim) switch
+            {
+                Withdrawn => BatchStates.Withdrawn,
+                { } window when IsOpenWindow(window) => BatchStates.InWindow,
+                _ => BatchStates.Closed
+            }
             : SubmittedAt(id) is not null ? BatchStates.Submitted
             : BatchStates.Open;
-        IReadOnlyList<BatchItemOutcome> shown = outcomes
+        PendingWrites items = Items(id);
+        IReadOnlyList<BatchItemOutcome> shown = ReadOutcomes(id)
             ?? [.. ReadOrder(id).Select((itemId, index) => new BatchItemOutcome(
                 index + 1,
                 items.Load(itemId) is { } request ? ApprovalScreen.Describe(request) : "(unreadable)",
                 BatchItemStates.Waiting,
                 null))];
-        return new BatchDocument(state, batch.Id, batch.CreatedAtUtc, batch.CreatedAtUtc + ExpiresAfter, shown);
+
+        // A window that ended without finishing showed none of the writes still waiting.
+        return new BatchDocument(
+            state,
+            batch.Id,
+            batch.CreatedAtUtc,
+            batch.CreatedAtUtc + ExpiresAfter,
+            state == BatchStates.Closed ? [.. shown.Select(item => item.State == BatchItemStates.Waiting ? item with { State = BatchItemStates.NotShown } : item)] : shown);
     }
 
     private void RequireOpen(string id)
@@ -263,7 +290,7 @@ public sealed class BatchStore(string directory, TimeProvider timeProvider) : IW
             ? content.CreatedAtUtc
             : new DateTimeOffset(System.IO.Directory.GetCreationTimeUtc(Folder(id)), TimeSpan.Zero);
         string claim = Path.Combine(Folder(id), ClaimFile);
-        bool shownNow = File.Exists(claim) && ReadOutcomes(id) is null && IsOpenWindow(File.ReadAllText(claim));
+        bool shownNow = File.Exists(claim) && !File.Exists(Path.Combine(Folder(id), FinishedFile)) && IsOpenWindow(File.ReadAllText(claim));
         return now - created > ExpiresAfter && !shownNow;
     }
 
@@ -330,6 +357,9 @@ public static class BatchStates
     /// <summary>A window shows it now.</summary>
     public const string InWindow = "inWindow";
 
+    /// <summary>Its window ended before it finished, for example because it was killed; each write says what happened so far.</summary>
+    public const string Closed = "closed";
+
     /// <summary>No window took it in time; nothing was posted, and it can't be used again.</summary>
     public const string Withdrawn = "withdrawn";
 
@@ -353,6 +383,9 @@ public static class BatchItemStates
 
     /// <summary>The post failed part-way; part of it may have reached Azure DevOps.</summary>
     public const string NotPosted = "notPosted";
+
+    /// <summary>It was being sent when the window ended, so it may or may not have reached Azure DevOps.</summary>
+    public const string Uncertain = "uncertain";
 
     /// <summary>The window closed before it was shown; nothing was posted.</summary>
     public const string NotShown = "notShown";

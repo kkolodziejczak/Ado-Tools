@@ -48,11 +48,28 @@ public sealed record CodeEntry(string Code, string Typed = "", string? Wrong = n
         };
     }
 
-    /// <summary>The digit of a number-row or keypad key, whether or not the console gave its character.</summary>
-    private static char? DigitOf(ConsoleKeyInfo key) => key.Key switch
+    /// <summary>
+    /// The digit a key types. When the console gives the character, only a digit character counts, so
+    /// Shift+4 (<c>$</c>) is no 4; a console that gives none counts a number-row or keypad key pressed
+    /// without Shift, Alt or Ctrl.
+    /// </summary>
+    private static char? DigitOf(ConsoleKeyInfo key)
     {
-        >= ConsoleKey.D0 and <= ConsoleKey.D9 => (char)('0' + (key.Key - ConsoleKey.D0)),
-        >= ConsoleKey.NumPad0 and <= ConsoleKey.NumPad9 => (char)('0' + (key.Key - ConsoleKey.NumPad0)),
-        _ => char.IsAsciiDigit(key.KeyChar) ? key.KeyChar : null
-    };
+        if (key.KeyChar != '\0')
+        {
+            return char.IsAsciiDigit(key.KeyChar) ? key.KeyChar : null;
+        }
+
+        if (key.Modifiers != 0)
+        {
+            return null;
+        }
+
+        return key.Key switch
+        {
+            >= ConsoleKey.D0 and <= ConsoleKey.D9 => (char)('0' + (key.Key - ConsoleKey.D0)),
+            >= ConsoleKey.NumPad0 and <= ConsoleKey.NumPad9 => (char)('0' + (key.Key - ConsoleKey.NumPad0)),
+            _ => null
+        };
+    }
 }

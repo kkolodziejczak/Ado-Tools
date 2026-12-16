@@ -89,10 +89,19 @@ public sealed class ApprovalPrompt(PendingWrites pending, ApprovalRunner runner,
         {
             for (int index = 0; index < items.Count; index++)
             {
+                int current = index;
                 (string state, string? detail) = requests[index] is { } request
-                    ? await ApproveAsync(request, new BatchView(id, index, items), cancellationToken)
+                    ? await ApproveAsync(
+                        request,
+                        new BatchView(id, index, items),
+                        cancellationToken,
+                        // Kept before sending, so a window killed while posting leaves the write uncertain, never waiting.
+                        beforePost: () => batches.Record(id, [.. items.Select((item, at) => at == current
+                            ? item with { State = BatchItemStates.Uncertain, Detail = "The window ended while it was being sent; check Azure DevOps before asking for it again." }
+                            : item)]))
                     : (BatchItemStates.Failed, "This write can't be read, so it was not shown or posted.");
                 items[index] = items[index] with { State = state, Detail = detail };
+                batches.Record(id, items);
             }
         }
         finally
@@ -109,7 +118,7 @@ public sealed class ApprovalPrompt(PendingWrites pending, ApprovalRunner runner,
     /// <see cref="BatchItemStates"/> and why. A write of its own ends on a screen that says so; a write of
     /// a batch goes on to the next.
     /// </summary>
-    private async Task<(string State, string? Detail)> ApproveAsync(ApprovalRequest request, BatchView? batch, CancellationToken cancellationToken)
+    private async Task<(string State, string? Detail)> ApproveAsync(ApprovalRequest request, BatchView? batch, CancellationToken cancellationToken, Action? beforePost = null)
     {
         Show(ApprovalScreen.Render(request, PromptStage.Loading, null, batch: batch));
         JsonElement read = await RunAsync(request, preview: true, cancellationToken);
@@ -134,6 +143,7 @@ public sealed class ApprovalPrompt(PendingWrites pending, ApprovalRunner runner,
                 return Close(request, PromptStage.Posted, read, "nothing to send, so nothing was sent", batch, BatchItemStates.Unchanged);
             }
 
+            beforePost?.Invoke();
             JsonElement result = await RunAsync(approved, preview: false, cancellationToken);
             return ApprovalPreview.Error(result) is not { } error
                 ? Close(request, PromptStage.Posted, read, ApprovalPreview.Done(result), batch, BatchItemStates.Posted)

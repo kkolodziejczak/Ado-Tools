@@ -684,12 +684,19 @@ internal sealed class FixedConfigurationStore : IConfigurationStore
 
     public string? DefaultProject { get; set; }
 
-    public Task<AdoReadConfiguration> LoadAsync(string? overridePath, CancellationToken cancellationToken) =>
-        Task.FromResult(AdoReadConfiguration.Create(
+    /// <summary>Runs after each load, for example to change the configuration between two reads.</summary>
+    public Action? AfterLoad { get; set; }
+
+    public Task<AdoReadConfiguration> LoadAsync(string? overridePath, CancellationToken cancellationToken)
+    {
+        Task<AdoReadConfiguration> loaded = Task.FromResult(AdoReadConfiguration.Create(
             Organization,
             AdoReadConfiguration.DefaultRequestTimeoutSeconds,
             AdoReadConfiguration.DefaultMaxParallelProjects,
             DefaultProject));
+        AfterLoad?.Invoke();
+        return loaded;
+    }
 
     public Task SaveAsync(string? overridePath, AdoReadConfiguration configuration, bool overwrite, CancellationToken cancellationToken) =>
         throw new NotSupportedException();
