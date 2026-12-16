@@ -26,6 +26,8 @@ internal sealed class BuildRequeuer(IPullRequestCommentClient pullRequests, IPul
         CancellationToken cancellationToken)
     {
         (GitPullRequest pullRequest, PullRequestLocation location) = await PullRequestLookup.FindActiveAsync(pullRequests, pullRequestId, cancellationToken);
+        // Read before any requeue, so a failure here leaves every build as it was.
+        Person actingAs = await AzureDevOpsCall.RunAsync(() => people.GetSignedInUserAsync(cancellationToken), cancellationToken);
         IReadOnlyList<PolicyEvaluationRecord> evaluations = await AzureDevOpsCall.RunAsync(
             () => reviews.GetPolicyEvaluationsAsync(location, cancellationToken),
             cancellationToken);
@@ -68,7 +70,6 @@ internal sealed class BuildRequeuer(IPullRequestCommentClient pullRequests, IPul
             }
         }
 
-        Person actingAs = await AzureDevOpsCall.RunAsync(() => people.GetSignedInUserAsync(cancellationToken), cancellationToken);
         return new RequeueReport([.. results.Select(result => result with { PullRequestTitle = pullRequest.Title, ActingAs = actingAs.DisplayName })], failure);
     }
 

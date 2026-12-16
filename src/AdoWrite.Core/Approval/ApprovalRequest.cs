@@ -49,6 +49,22 @@ public sealed record ApprovalRequest(string Id, string Kind, IReadOnlyList<strin
             return null;
         }
 
+        // A comment an earlier --resolved run posted, whose thread is still open: only that thread is
+        // resolved, so the post can't send text or files the dry run didn't show, even if the comment is
+        // gone by then.
+        if (Kind == CommentKinds.PullRequestComment
+            && results is [var posted]
+            && Text(posted, "outcome") == CommentOutcomes.Duplicate
+            && posted.TryGetProperty("threadId", out JsonElement thread) && thread.ValueKind == JsonValueKind.Number)
+        {
+            return this with
+            {
+                Kind = ThreadKinds.PullRequestResolve,
+                Arguments = [Target!, "--thread=" + thread.GetRawText(), .. Arguments.Where(argument => argument.StartsWith("--config=", StringComparison.Ordinal))],
+                Approved = ApprovedPlan.From(preview)
+            };
+        }
+
         JsonElement[] comments = [.. results.Select(result => Object(result, "comment") ?? result)];
         string[] pinned = Kind switch
         {

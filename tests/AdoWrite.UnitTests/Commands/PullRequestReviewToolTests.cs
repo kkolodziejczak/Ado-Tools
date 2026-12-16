@@ -109,6 +109,18 @@ public sealed class PullRequestReviewToolTests
     }
 
     [Fact]
+    public async Task Requeue_RequeuesNothingWhenItCannotTellWhoItRunsAs()
+    {
+        _session.FakePeople.SignedInFailure = new VssServiceResponseException(HttpStatusCode.Unauthorized, "Expired.", null);
+
+        int exitCode = await Run("pr", "requeue", "42");
+
+        Assert.Equal(ExitCodes.Error, exitCode);
+        Assert.Empty(_session.FakeReviews.Requeued);
+        Assert.Equal("error", Envelope().GetProperty("status").GetString());
+    }
+
+    [Fact]
     public async Task Requeue_LaterFailure_StillReportsTheBuildsAlreadyRequeued()
     {
         _session.FakeReviews.RequeueFailures[Passed] = new VssServiceResponseException(HttpStatusCode.Forbidden, "Denied.", null);

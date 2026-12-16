@@ -65,7 +65,11 @@ internal sealed class FakePeopleDirectory : IPeopleDirectory
 
     public Task<Person?> GetAsync(Guid id, CancellationToken cancellationToken) => Task.FromResult(ById.GetValueOrDefault(id));
 
-    public Task<Person> GetSignedInUserAsync(CancellationToken cancellationToken) => Task.FromResult(SignedIn);
+    /// <summary>Fails the signed-in user lookup, as an expired token or a network error does.</summary>
+    public Exception? SignedInFailure { get; set; }
+
+    public Task<Person> GetSignedInUserAsync(CancellationToken cancellationToken) =>
+        SignedInFailure is null ? Task.FromResult(SignedIn) : Task.FromException<Person>(SignedInFailure);
 
     public Task<IReadOnlyList<Person>> FindAsync(string value, CancellationToken cancellationToken)
     {

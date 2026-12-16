@@ -269,6 +269,31 @@ public sealed class PullRequestThreadToolTests
     }
 
     [Fact]
+    public async Task Resolve_ReportsAnErrorAndChangesNothingWhenItCannotTellWhoItActsAs()
+    {
+        _session.FakePeople.SignedInFailure = new VssServiceResponseException(HttpStatusCode.Unauthorized, "Expired.", null);
+
+        int exitCode = await Run("pr", "resolve", "42", "--thread", "7");
+
+        Assert.Equal(ExitCodes.Error, exitCode);
+        Assert.Equal("error", Envelope().GetProperty("status").GetString());
+        Assert.Empty(_session.FakePullRequests.StatusUpdates);
+    }
+
+    [Fact]
+    public async Task Reply_RunTwice_StillDescribesTheThread()
+    {
+        await Run("pr", "reply", "42", "--thread", "7", "--body", "Renamed.");
+        _output.GetStringBuilder().Clear();
+
+        int exitCode = await Run("pr", "reply", "42", "--thread", "7", "--body", "Renamed.");
+
+        Assert.Equal(ExitCodes.Success, exitCode);
+        Assert.Equal("duplicate", Result().GetProperty("outcome").GetString());
+        Assert.Equal("Please rename this.", Result().GetProperty("thread").GetProperty("first").GetProperty("text").GetString());
+    }
+
+    [Fact]
     public async Task Resolve_AThreadWithOneComment_HasNoLastComment()
     {
         int exitCode = await Run("pr", "resolve", "42", "--thread", "7", "--dry-run");

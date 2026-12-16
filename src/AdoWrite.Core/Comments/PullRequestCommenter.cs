@@ -158,7 +158,8 @@ internal sealed class PullRequestCommenter(IPullRequestCommentClient client, IPe
         {
             return Result(CommentOutcomes.Duplicate, pullRequest, location, earlier.Thread.Id, earlier.Comment.Id, PullRequestThreadDocument.AnchorOf(earlier.Thread), key, author) with
             {
-                Notice = CommentComposer.DuplicateNotice(draft, author, earlier.Comment.Content)
+                Notice = CommentComposer.DuplicateNotice(draft, author, earlier.Comment.Content),
+                Thread = PullRequestThreadDocument.Of(earlier.Thread)
             };
         }
 

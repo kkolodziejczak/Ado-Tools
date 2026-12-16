@@ -730,7 +730,55 @@ public sealed class ApprovalPromptTests : IDisposable
         Assert.DoesNotContain("Nothing would change", console.Screens[1]);
         Assert.Single(_session.FakePullRequests.CreatedThreads);
         Assert.Equal([(900, CommentThreadStatus.Fixed)], _session.FakePullRequests.StatusUpdates);
-        Assert.Contains("Done: duplicate · ", console.LastScreen);
+        Assert.Contains("Done: changed · ", console.LastScreen);
+    }
+
+    [Fact]
+    public async Task CommentResolved_PostedEarlier_PostsNoTextWhenTheEarlierThreadIsGoneBeforeThePost()
+    {
+        _session.FakePullRequests.KeepsCreated = true;
+        _session.FakePullRequests.UpdateThreadFailure = new OperationCanceledException();
+        string first = await Save("pr", "comment", "42", "--body", "How to test.", "--resolved", "--key", "note");
+        await Prompt(new ScriptedConsole(ConsoleKey.Enter), first);
+        _session.FakePullRequests.UpdateThreadFailure = null;
+        string again = await Save("pr", "comment", "42", "--body", "Different wording nobody was shown.", "--resolved", "--key", "note");
+        int sessions = 0;
+        _factory.BeforeSession = _ =>
+        {
+            // The preview and the check before posting both find the earlier comment; then it is deleted.
+            if (++sessions == 3)
+            {
+                _session.FakePullRequests.Threads.Clear();
+            }
+        };
+        var console = new ScriptedConsole(ConsoleKey.Enter);
+
+        await Prompt(console, again);
+
+        Assert.Single(_session.FakePullRequests.CreatedThreads);
+        Assert.Empty(_session.FakePullRequests.StatusUpdates);
+        Assert.Contains("threadNotFound", console.LastScreen);
+    }
+
+    [Fact]
+    public async Task CommentResolved_WithAnAttachmentPostedEarlier_OnlyResolvesTheThread()
+    {
+        _session.FakePullRequests.KeepsCreated = true;
+        _session.FakePullRequests.UpdateThreadFailure = new OperationCanceledException();
+        Directory.CreateDirectory(_root);
+        string file = Path.Combine(_root, "steps.txt");
+        File.WriteAllText(file, "1. Run it.");
+        string first = await Save("pr", "comment", "42", "--body", "How to test.", "--attach", file, "--resolved");
+        await Prompt(new ScriptedConsole(ConsoleKey.Enter), first);
+        _session.FakePullRequests.UpdateThreadFailure = null;
+        string again = await Save("pr", "comment", "42", "--body", "How to test.", "--attach", file, "--resolved");
+        var console = new ScriptedConsole(ConsoleKey.Enter);
+
+        await Prompt(console, again);
+
+        Assert.Single(_session.FakePullRequests.CreatedThreads);
+        Assert.Equal([(900, CommentThreadStatus.Fixed)], _session.FakePullRequests.StatusUpdates);
+        Assert.Contains("Done: changed · ", console.LastScreen);
     }
 
     [Fact]

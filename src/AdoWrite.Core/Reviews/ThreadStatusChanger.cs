@@ -82,7 +82,7 @@ internal sealed class ThreadStatusChanger(IPullRequestCommentClient client, IPeo
         using IDisposable statusLock = await PostLock.AcquireAsync(organizationUrl, $"thread-status:{pullRequestId}:{threadId}", cancellationToken);
         GitPullRequestCommentThread thread = await FindThreadAsync(location, threadId, cancellationToken);
         PullRequestThreadDocument shown = PullRequestThreadDocument.Of(thread);
-        Person actingAs = await people.GetSignedInUserAsync(cancellationToken);
+        Person actingAs = await AzureDevOpsCall.RunAsync(() => people.GetSignedInUserAsync(cancellationToken), cancellationToken);
         PostedCommentDocument? comment = null;
         if (reply is not null)
         {
