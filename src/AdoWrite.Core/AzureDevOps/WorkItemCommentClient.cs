@@ -40,7 +40,7 @@ public interface IWorkItemCommentClient
         CancellationToken cancellationToken);
 }
 
-public sealed record WorkItemTarget(string? Project, IReadOnlyList<WorkItemAttachment> Attachments);
+public sealed record WorkItemTarget(string? Project, IReadOnlyList<WorkItemAttachment> Attachments, string? Title = null);
 
 /// <summary>An attached file. <see cref="Comment"/> is the attachment comment, which carries the post's key.</summary>
 public sealed record WorkItemAttachment(Uri Url, string Name, string? Comment);
@@ -52,6 +52,7 @@ public sealed class SdkWorkItemCommentClient(WorkItemTrackingHttpClient client) 
 {
     private const int CommentPageSize = 200;
     private const string ProjectField = "System.TeamProject";
+    private const string TitleField = "System.Title";
     private const string AttachedFile = "AttachedFile";
 
     public async Task<WorkItemTarget> GetWorkItemAsync(int workItemId, CancellationToken cancellationToken)
@@ -71,7 +72,7 @@ public sealed class SdkWorkItemCommentClient(WorkItemTrackingHttpClient client) 
                 Attribute(relation, "name") ?? string.Empty,
                 Attribute(relation, "comment")))
             .ToArray();
-        return new WorkItemTarget(project, attachments);
+        return new WorkItemTarget(project, attachments, workItem.Fields?.TryGetValue(TitleField, out object? title) == true ? title as string : null);
     }
 
     public async Task<IReadOnlyList<WorkItemComment>> GetCommentsAsync(

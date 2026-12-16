@@ -1,4 +1,5 @@
 using System.Globalization;
+using System.Text.Json.Serialization;
 
 namespace AdoWrite.Reviews;
 
@@ -15,7 +16,16 @@ public sealed record RequeuedBuildDocument(
     bool IsExpired,
     bool IsBlocking,
     int? BuildId,
-    string Outcome);
+    string Outcome)
+{
+    /// <summary>The title of the pull request the build runs for.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? PullRequestTitle { get; init; }
+
+    /// <summary>The token owner, whom the requeue is made as.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? ActingAs { get; init; }
+}
 
 public static class RequeueOutcomes
 {
@@ -48,7 +58,12 @@ public sealed record RequeueReport(IReadOnlyList<RequeuedBuildDocument> Builds, 
 /// The result of <c>pr vote</c>. <see cref="Outcome"/> is <c>voted</c>, <c>unchanged</c> or <c>preview</c>.
 /// <see cref="ActingAs"/> is the display name of the token owner, whose vote it is.
 /// </summary>
-public sealed record CastVoteDocument(string Outcome, int PullRequestId, string Vote, string PreviousVote, Uri Url, string ActingAs);
+public sealed record CastVoteDocument(string Outcome, int PullRequestId, string Vote, string PreviousVote, Uri Url, string ActingAs)
+{
+    /// <summary>The title of the pull request voted on.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? PullRequestTitle { get; init; }
+}
 
 public static class VoteOutcomes
 {

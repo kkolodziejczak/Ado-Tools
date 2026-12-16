@@ -28,6 +28,8 @@ internal static class Fabricated
     public static readonly Guid ProjectId = Guid.Parse("00000000-0000-0000-0000-0000000000a1");
     public static readonly Guid RepositoryId = Guid.Parse("00000000-0000-0000-0000-0000000000b1");
     public const int PullRequestId = 42;
+    public const string PullRequestTitle = "Add retry to the uploader";
+    public const string WorkItemTitle = "Uploader drops files on HTTP 429";
     public const int WorkItemId = 7;
     public const string Project = "Fabricated App";
     public const string Repository = "Fabricated.Repo";
@@ -43,7 +45,7 @@ internal static class Fabricated
             Id = (short)id,
             ParentCommentId = parentId,
             Content = content,
-            Author = new IdentityRef { Id = (person ?? Author).Id.ToString() }
+            Author = new IdentityRef { Id = (person ?? Author).Id.ToString(), DisplayName = (person ?? Author).DisplayName }
         };
 }
 
@@ -126,6 +128,7 @@ internal sealed class FakePullRequestCommentClient : IPullRequestCommentClient
         return Task.FromResult(new GitPullRequest
         {
             PullRequestId = pullRequestId,
+            Title = Fabricated.PullRequestTitle,
             Status = Status,
             IsDraft = IsDraft,
             Reviewers = [.. Reviewers],
@@ -194,6 +197,7 @@ internal sealed class FakePullRequestCommentClient : IPullRequestCommentClient
         var created = new GitPullRequestCommentThread
         {
             Id = 900,
+            Status = thread.Status,
             Comments = thread.Comments.Select(comment => Fabricated.CommentBy(1, comment.Content)).ToList()
         };
         lock (Threads)
@@ -263,7 +267,7 @@ internal sealed class FakePullRequestCommentClient : IPullRequestCommentClient
         lock (Threads)
         {
             StatusUpdates.Add((threadId, status));
-            GitPullRequestCommentThread thread = Threads.Single(candidate => candidate.Id == threadId);
+            GitPullRequestCommentThread thread = Threads.SingleOrDefault(candidate => candidate.Id == threadId) ?? new GitPullRequestCommentThread { Id = threadId };
             thread.Status = status;
             return Task.FromResult(thread);
         }
@@ -294,7 +298,7 @@ internal sealed class FakeWorkItemCommentClient : IWorkItemCommentClient
     public Exception? AddCommentFailure { get; set; }
 
     public Task<WorkItemTarget> GetWorkItemAsync(int workItemId, CancellationToken cancellationToken) =>
-        Task.FromResult(new WorkItemTarget(Project, [.. Attached]));
+        Task.FromResult(new WorkItemTarget(Project, [.. Attached], Fabricated.WorkItemTitle));
 
     public Task<Uri> UploadAttachmentAsync(string project, string fileName, Stream content, CancellationToken cancellationToken)
     {

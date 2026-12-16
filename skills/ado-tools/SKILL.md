@@ -80,6 +80,7 @@ Errors you cannot fix yourself: `configurationNotFound` (the user runs `auth log
    - answer a thread: `ado-write pr reply <id-or-url> --thread <threads[].id> --body-file <file> --agent "<you>"`
    - a new comment on lines: `ado-write pr comment <id-or-url> --file </path/in/repo> --line <n> --end-line <m> --body-file <file> --agent "<you>"`
    - a general comment: the same without `--file`
+   - a note that needs no answer, such as how to test the change: add `--resolved`, which posts the thread already resolved so it does not block the pull request
    - close a thread that is done: `ado-write pr resolve <id-or-url> --thread <id>` (with `--body` it replies first)
    - vote: `ado-write pr vote <id-or-url> --vote approve`; it waits for the user's approval like every write
 

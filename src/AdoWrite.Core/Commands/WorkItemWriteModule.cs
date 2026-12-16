@@ -243,9 +243,11 @@ public static class WorkItemWriteModule
                 return new CommentTarget(
                     workItem,
                     new CommentQuery(workItem.Id),
-                    (session, organizationUrl, draft, token) =>
-                        new WorkItemCommenter(session.WorkItems, session.People, organizationUrl)
-                            .CommentAsync(workItem.Id, draft, token));
+                    async (session, organizationUrl, draft, token) => new WriteOutcome<PostedCommentDocument>(
+                    [
+                        await new WorkItemCommenter(session.WorkItems, session.People, organizationUrl)
+                            .CommentAsync(workItem.Id, draft, token)
+                    ]));
             },
             cancellationToken));
         return command;

@@ -38,10 +38,10 @@ public sealed class ApprovalRunner(
         }
 
         ApprovalRules current = rules?.Invoke() ?? ApprovalRules.AskForEveryWrite;
-        bool postsReply = request.Option("--body") is not null;
-        if (current.For(request.Kind, postsReply) == WriteRule.Deny)
+        IReadOnlyList<string> kinds = ApprovalRules.KindsOf(request.Kind, postsReply: request.Option("--body") is not null, resolves: request.Flag("--resolved"));
+        if (current.For(kinds) == WriteRule.Deny)
         {
-            return Error("writeDenied", $"{current.DenialOf(request.Kind, postsReply)} Nothing was posted.");
+            return Error("writeDenied", $"{current.DenialOf(kinds)} Nothing was posted.");
         }
 
         AdoReadConfiguration configuration;

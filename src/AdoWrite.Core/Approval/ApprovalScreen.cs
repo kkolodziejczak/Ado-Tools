@@ -133,8 +133,8 @@ public static class ApprovalScreen
         return request.Kind switch
         {
             CommentKinds.PullRequestComment when request.Option("--file") is { } file =>
-                $"PR {target} · comment on {file}:{request.Option("--line")}",
-            CommentKinds.PullRequestComment => $"PR {target} · comment",
+                $"PR {target} · comment on {file}:{request.Option("--line")}{(request.Flag("--resolved") ? ", resolved" : string.Empty)}",
+            CommentKinds.PullRequestComment => $"PR {target} · comment{(request.Flag("--resolved") ? ", resolved" : string.Empty)}",
             CommentKinds.PullRequestReply => $"PR {target} · reply in thread {request.Option("--thread")}",
             ThreadKinds.PullRequestResolve => $"PR {target} · resolve thread {request.Option("--thread")}",
             ThreadKinds.PullRequestUnresolve => $"PR {target} · unresolve thread {request.Option("--thread")}",

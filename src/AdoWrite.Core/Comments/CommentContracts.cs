@@ -26,7 +26,26 @@ public sealed record PostedCommentDocument(
     string ActingAs,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] bool? MarkerKept = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Text = null,
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Notice = null);
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Notice = null)
+{
+    /// <summary>The title of the pull request or work item the comment is on.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? TargetTitle { get; init; }
+
+    /// <summary>The thread a reply goes to, as it was before the reply.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public PullRequestThreadDocument? Thread { get; init; }
+
+    /// <summary>
+    /// With <c>--resolved</c>: the thread's status after the command, <c>fixed</c> when it was resolved, and
+    /// before it. A new thread starts <c>active</c>; a preview of a new thread has no previous status.
+    /// </summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? ThreadStatus { get; init; }
+
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? PreviousThreadStatus { get; init; }
+}
 
 /// <summary>The lines a pull-request comment is attached to. <see cref="Side"/> is <c>right</c> (new) or <c>left</c> (old).</summary>
 public sealed record CommentAnchorDocument(string FilePath, string Side, int StartLine, int EndLine, int IterationId);

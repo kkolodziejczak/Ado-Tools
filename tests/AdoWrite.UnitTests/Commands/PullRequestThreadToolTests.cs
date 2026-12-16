@@ -71,6 +71,8 @@ public sealed class PullRequestThreadToolTests
         Assert.StartsWith("Fixed in the last push.", comment.Content, StringComparison.Ordinal);
         Assert.Equal([(7, CommentThreadStatus.Fixed)], _session.FakePullRequests.StatusUpdates);
         Assert.Equal("created", Result().GetProperty("comment").GetProperty("outcome").GetString());
+        Assert.Equal("Please rename this.", Result().GetProperty("thread").GetProperty("first").GetProperty("text").GetString());
+        Assert.False(Result().GetProperty("comment").TryGetProperty("thread", out _));
     }
 
     [Fact]
@@ -233,6 +235,105 @@ public sealed class PullRequestThreadToolTests
         Assert.Equal(ExitCodes.InvalidInputOrConfiguration, exitCode);
         Assert.Equal("bodyRequired", Envelope().GetProperty("errors")[0].GetProperty("code").GetString());
         Assert.Empty(_session.FakePullRequests.StatusUpdates);
+    }
+
+    [Fact]
+    public async Task Resolve_DescribesTheThreadByItsFirstAndLastCommentCutToAHundredCharacters()
+    {
+        string longAnswer = "Renamed it to UploadRetryPolicy and " + new string('x', 120);
+        _session.FakePullRequests.Threads.Add(new GitPullRequestCommentThread
+        {
+            Id = 9,
+            Status = CommentThreadStatus.Active,
+            Comments =
+            [
+                Fabricated.CommentBy(1, "Please rename\n\nthis   class.", Fabricated.Reviewer),
+                Fabricated.CommentBy(2, "Which name?", parentId: 1),
+                new Comment { Id = 3, Content = "Status changed", CommentType = CommentType.System },
+                new Comment { Id = 4, Content = "Removed", IsDeleted = true, Author = new IdentityRef { DisplayName = "Example Reviewer" } },
+                Fabricated.CommentBy(5, longAnswer, parentId: 1)
+            ]
+        });
+
+        int exitCode = await Run("pr", "resolve", "42", "--thread", "9", "--dry-run");
+
+        Assert.Equal(ExitCodes.Success, exitCode);
+        JsonElement thread = Result().GetProperty("thread");
+        Assert.Equal(3, thread.GetProperty("commentCount").GetInt32());
+        Assert.Equal(JsonValueKind.Null, thread.GetProperty("anchor").ValueKind);
+        Assert.Equal(Fabricated.Reviewer.DisplayName, thread.GetProperty("first").GetProperty("author").GetString());
+        Assert.Equal("Please rename this class.", thread.GetProperty("first").GetProperty("text").GetString());
+        Assert.Equal(longAnswer[..100] + "…", thread.GetProperty("last").GetProperty("text").GetString());
+        Assert.Equal(Fabricated.PullRequestTitle, Result().GetProperty("pullRequestTitle").GetString());
+        Assert.Equal(Fabricated.Author.DisplayName, Result().GetProperty("actingAs").GetString());
+    }
+
+    [Fact]
+    public async Task Resolve_AThreadWithOneComment_HasNoLastComment()
+    {
+        int exitCode = await Run("pr", "resolve", "42", "--thread", "7", "--dry-run");
+
+        Assert.Equal(ExitCodes.Success, exitCode);
+        Assert.Equal(1, Result().GetProperty("thread").GetProperty("commentCount").GetInt32());
+        Assert.Equal(JsonValueKind.Null, Result().GetProperty("thread").GetProperty("last").ValueKind);
+    }
+
+    [Fact]
+    public async Task CommentResolved_CreatesTheThreadThenResolvesIt()
+    {
+        int exitCode = await Run("pr", "comment", "42", "--body", "How to test.", "--resolved");
+
+        Assert.Equal(ExitCodes.Success, exitCode);
+        Assert.Equal(CommentThreadStatus.Active, Assert.Single(_session.FakePullRequests.CreatedThreads).Status);
+        Assert.Equal([(900, CommentThreadStatus.Fixed)], _session.FakePullRequests.StatusUpdates);
+        Assert.Equal("created", Result().GetProperty("outcome").GetString());
+        Assert.Equal("fixed", Result().GetProperty("threadStatus").GetString());
+        Assert.Equal("active", Result().GetProperty("previousThreadStatus").GetString());
+    }
+
+    [Fact]
+    public async Task CommentResolved_DryRunPostsNothing()
+    {
+        int exitCode = await Run("pr", "comment", "42", "--body", "How to test.", "--resolved", "--dry-run");
+
+        Assert.Equal(ExitCodes.Success, exitCode);
+        Assert.Empty(_session.FakePullRequests.CreatedThreads);
+        Assert.Empty(_session.FakePullRequests.StatusUpdates);
+        Assert.Equal("fixed", Result().GetProperty("threadStatus").GetString());
+        Assert.False(Result().TryGetProperty("previousThreadStatus", out _));
+    }
+
+    [Fact]
+    public async Task CommentResolved_IsPartialWhenTheThreadWasCreatedButNotResolved_AndARetryOnlyResolvesIt()
+    {
+        _session.FakePullRequests.UpdateThreadFailure = new VssServiceResponseException(HttpStatusCode.Forbidden, "Forbidden.", null);
+
+        int failed = await Run("pr", "comment", "42", "--body", "How to test.", "--resolved");
+        string firstRun = _output.ToString();
+        _output.GetStringBuilder().Clear();
+        _session.FakePullRequests.UpdateThreadFailure = null;
+        int retried = await Run("pr", "comment", "42", "--body", "How to test.", "--resolved");
+
+        Assert.Equal(ExitCodes.Partial, failed);
+        JsonElement partial = JsonDocument.Parse(firstRun).RootElement;
+        Assert.Equal("created", partial.GetProperty("results")[0].GetProperty("outcome").GetString());
+        Assert.Equal("active", partial.GetProperty("results")[0].GetProperty("threadStatus").GetString());
+        Assert.Equal("forbidden", partial.GetProperty("errors")[0].GetProperty("code").GetString());
+        Assert.Equal(ExitCodes.Success, retried);
+        Assert.Single(_session.FakePullRequests.CreatedThreads);
+        Assert.Equal([(900, CommentThreadStatus.Fixed)], _session.FakePullRequests.StatusUpdates);
+        Assert.Equal("duplicate", Result().GetProperty("outcome").GetString());
+        Assert.Equal("fixed", Result().GetProperty("threadStatus").GetString());
+    }
+
+    [Fact]
+    public async Task CommentWithoutResolved_LeavesTheThreadActive()
+    {
+        int exitCode = await Run("pr", "comment", "42", "--body", "Question.");
+
+        Assert.Equal(ExitCodes.Success, exitCode);
+        Assert.Empty(_session.FakePullRequests.StatusUpdates);
+        Assert.False(Result().TryGetProperty("threadStatus", out _));
     }
 
     private void AddThread(int id, CommentThreadStatus status) =>

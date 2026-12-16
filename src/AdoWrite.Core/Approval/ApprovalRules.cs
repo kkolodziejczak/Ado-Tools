@@ -70,21 +70,32 @@ public sealed class ApprovalRules
     /// <summary>The rule for the write command whose JSON kind is <paramref name="kind"/>.</summary>
     public WriteRule For(string kind) => _byKind.TryGetValue(kind, out WriteRule rule) ? rule : _default;
 
-    /// <summary>Why a denied write was denied: the command whose rule denies it, which for a reply sent with a status change may be <c>pr reply</c>.</summary>
-    public string DenialOf(string kind, bool postsReply) =>
-        For(kind) == WriteRule.Deny || !postsReply || kind is not (ThreadKinds.PullRequestResolve or ThreadKinds.PullRequestUnresolve)
-            ? $"This machine's administrator doesn't allow '{CommandOf(kind)}' writes."
-            : $"This machine's administrator doesn't allow 'pr reply' writes, and this '{CommandOf(kind)}' posts a reply.";
+    /// <summary>
+    /// The write commands one write does, its own first: a thread status change that replies
+    /// (<paramref name="postsReply"/>) also does <c>pr reply</c>, and a comment posted resolved
+    /// (<paramref name="resolves"/>) also does <c>pr resolve</c>.
+    /// </summary>
+    public static IReadOnlyList<string> KindsOf(string kind, bool postsReply, bool resolves) => kind switch
+    {
+        ThreadKinds.PullRequestResolve or ThreadKinds.PullRequestUnresolve when postsReply => [kind, CommentKinds.PullRequestReply],
+        CommentKinds.PullRequestComment when resolves => [kind, ThreadKinds.PullRequestResolve],
+        _ => [kind]
+    };
 
     /// <summary>
-    /// The rule for one write: a thread status change that also replies (<paramref name="postsReply"/>)
-    /// follows the stricter of its own rule and the <c>pr reply</c> rule, so a reply is never let through
-    /// by another command's rule.
+    /// The rule for one write: the strictest rule of the commands it does (<see cref="KindsOf"/>), so
+    /// no command is let through by another command's rule.
     /// </summary>
-    public WriteRule For(string kind, bool postsReply) =>
-        postsReply && kind is ThreadKinds.PullRequestResolve or ThreadKinds.PullRequestUnresolve
-            ? (WriteRule)Math.Max((int)For(kind), (int)For(CommentKinds.PullRequestReply))
-            : For(kind);
+    public WriteRule For(IReadOnlyList<string> kinds) => kinds.Max(For);
+
+    /// <summary>Why a denied write was denied: the command whose rule denies it, which may be one the write does along with its own.</summary>
+    public string DenialOf(IReadOnlyList<string> kinds)
+    {
+        string denied = kinds.FirstOrDefault(kind => For(kind) == WriteRule.Deny) ?? kinds[0];
+        return denied == kinds[0]
+            ? $"This machine's administrator doesn't allow '{CommandOf(denied)}' writes."
+            : $"This machine's administrator doesn't allow '{CommandOf(denied)}' writes, and this '{CommandOf(kinds[0])}' {(denied == CommentKinds.PullRequestReply ? "posts a reply" : "resolves its thread")}.";
+    }
 
     public static ApprovalRules Parse(string? value)
     {

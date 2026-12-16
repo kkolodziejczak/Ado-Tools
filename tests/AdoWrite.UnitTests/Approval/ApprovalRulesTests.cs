@@ -143,6 +143,33 @@ public sealed class ApprovalRulesTests : IDisposable
         Assert.Null(_factory.Pat);
     }
 
+    [Theory]
+    [InlineData("pr comment=allow;pr resolve=deny", "'pr resolve' writes, and this 'pr comment' resolves its thread")]
+    [InlineData("pr comment=deny;pr resolve=allow", "'pr comment' writes.")]
+    public async Task ACommentPostedResolved_FollowsTheStricterOfTheCommentAndResolveRules(string rules, string named)
+    {
+        int exitCode = await Run(rules, "pr", "comment", "42", "--body", "How to test.", "--resolved");
+        await Run("", "pr", "comment", "42", "--body", "Saved.", "--resolved");
+        ApprovalRequest request = Assert.IsType<ApprovalRequest>(_window.Claimed.Single());
+
+        JsonElement windowResult = await new ApprovalRunner(new FixedConfigurationStore(), _factory, _vault, new FakeTokenOwners(), TimeProvider.System, rules: () => ApprovalRules.Parse(rules))
+            .RunAsync(request, preview: false, CancellationToken.None);
+
+        Assert.Equal(ExitCodes.Error, exitCode);
+        Assert.Contains(named, JsonDocument.Parse(_output.ToString().Split('\n')[0]).RootElement.GetProperty("errors")[0].GetProperty("message").GetString());
+        Assert.Contains(named, windowResult.GetProperty("errors")[0].GetProperty("message").GetString());
+        Assert.Empty(_session.FakePullRequests.CreatedThreads);
+    }
+
+    [Fact]
+    public async Task ACommentNotPostedResolved_FollowsOnlyTheCommentRule()
+    {
+        int exitCode = await Run("pr comment=allow;pr resolve=deny", "pr", "comment", "42", "--body", "Open question.");
+
+        Assert.Equal(ExitCodes.Success, exitCode);
+        Assert.Single(_session.FakePullRequests.CreatedThreads);
+    }
+
     [Fact]
     public async Task AThreadStatusChangeWithAReply_AsksWhenTheReplyRuleAsks()
     {

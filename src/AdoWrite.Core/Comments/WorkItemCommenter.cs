@@ -16,7 +16,7 @@ internal sealed class WorkItemCommenter(IWorkItemCommentClient client, IPeopleDi
 
     public async Task<PostedCommentDocument> CommentAsync(int workItemId, CommentDraft draft, CancellationToken cancellationToken)
     {
-        (string project, IReadOnlyList<WorkItemAttachment> attached) = await FindAsync(workItemId, cancellationToken);
+        (string project, string? title, IReadOnlyList<WorkItemAttachment> attached) = await FindAsync(workItemId, cancellationToken);
         string key = draft.KeyFor(Target, workItemId);
         using IDisposable postLock = await PostLock.AcquireAsync(organizationUrl, key, cancellationToken);
         Person author = await _composer.GetAuthorAsync(cancellationToken);
@@ -27,7 +27,7 @@ internal sealed class WorkItemCommenter(IWorkItemCommentClient client, IPeopleDi
             !comment.IsDeleted && comment.AuthorId == author.Id && CommentMarker.Marks(comment.Text, key));
         if (earlier is not null)
         {
-            return Result(CommentOutcomes.Duplicate, workItemId, project, earlier.Id, key, author) with
+            return Result(CommentOutcomes.Duplicate, workItemId, project, title, earlier.Id, key, author) with
             {
                 Notice = CommentComposer.DuplicateNotice(draft, author, earlier.Text)
             };
@@ -41,7 +41,7 @@ internal sealed class WorkItemCommenter(IWorkItemCommentClient client, IPeopleDi
             cancellationToken);
         if (draft.DryRun)
         {
-            return Result(CommentOutcomes.Preview, workItemId, project, null, key, author, comment);
+            return Result(CommentOutcomes.Preview, workItemId, project, title, null, key, author, comment);
         }
 
         WorkItemComment created = await AzureDevOpsCall.RunAsync(
@@ -51,6 +51,7 @@ internal sealed class WorkItemCommenter(IWorkItemCommentClient client, IPeopleDi
             CommentOutcomes.Created,
             workItemId,
             project,
+            title,
             created.Id,
             key,
             author,
@@ -58,7 +59,7 @@ internal sealed class WorkItemCommenter(IWorkItemCommentClient client, IPeopleDi
             markerKept: CommentMarker.Marks(created.Text, key));
     }
 
-    private async Task<(string Project, IReadOnlyList<WorkItemAttachment> Attached)> FindAsync(
+    private async Task<(string Project, string? Title, IReadOnlyList<WorkItemAttachment> Attached)> FindAsync(
         int workItemId,
         CancellationToken cancellationToken)
     {
@@ -69,7 +70,7 @@ internal sealed class WorkItemCommenter(IWorkItemCommentClient client, IPeopleDi
             () => client.GetWorkItemAsync(workItemId, cancellationToken),
             cancellationToken,
             notFound);
-        return string.IsNullOrWhiteSpace(workItem.Project) ? throw notFound : (workItem.Project, workItem.Attachments);
+        return string.IsNullOrWhiteSpace(workItem.Project) ? throw notFound : (workItem.Project, workItem.Title, workItem.Attachments);
     }
 
     /// <summary>
@@ -117,6 +118,7 @@ internal sealed class WorkItemCommenter(IWorkItemCommentClient client, IPeopleDi
         string outcome,
         int workItemId,
         string project,
+        string? title,
         int? commentId,
         string key,
         Person author,
@@ -135,5 +137,8 @@ internal sealed class WorkItemCommenter(IWorkItemCommentClient client, IPeopleDi
             key,
             author.DisplayName,
             markerKept,
-            outcome == CommentOutcomes.Preview ? comment?.Text : null);
+            outcome == CommentOutcomes.Preview ? comment?.Text : null)
+        {
+            TargetTitle = title
+        };
 }

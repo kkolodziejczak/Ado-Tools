@@ -211,6 +211,10 @@ public static class PullRequestWriteModule
         {
             Description = "right (default) comments on the new version of the file, left on the old one."
         };
+        var resolved = new Option<bool>("--resolved")
+        {
+            Description = "Resolve the new thread right after posting it, so it does not wait for an answer, for example for notes on how to test."
+        };
         var options = new CommentOptions();
         var command = new Command(
             "comment",
@@ -220,6 +224,7 @@ public static class PullRequestWriteModule
         command.Options.Add(line);
         command.Options.Add(endLine);
         command.Options.Add(side);
+        command.Options.Add(resolved);
         options.AddTo(command);
         command.SetAction((parseResult, cancellationToken) => context.RunAsync(
             CommentKinds.PullRequestComment,
@@ -233,12 +238,14 @@ public static class PullRequestWriteModule
                     parseResult.GetValue(line),
                     parseResult.GetValue(endLine),
                     parseResult.GetValue(side));
+                bool resolves = parseResult.GetValue(resolved);
                 return new CommentTarget(
                     pullRequest,
                     new CommentQuery(pullRequest.Id),
                     (session, organizationUrl, draft, token) =>
                         new PullRequestCommenter(session.PullRequests, session.People, organizationUrl)
-                            .CommentAsync(pullRequest.Id, lines, draft, token));
+                            .CommentAsync(pullRequest.Id, lines, draft, resolves, token),
+                    resolves);
             },
             cancellationToken));
         return command;
@@ -269,9 +276,11 @@ public static class PullRequestWriteModule
                 return new CommentTarget(
                     pullRequest,
                     new CommentQuery(pullRequest.Id, threadId),
-                    (session, organizationUrl, draft, token) =>
-                        new PullRequestCommenter(session.PullRequests, session.People, organizationUrl)
-                            .ReplyAsync(pullRequest.Id, threadId, draft, token));
+                    async (session, organizationUrl, draft, token) => new WriteOutcome<PostedCommentDocument>(
+                    [
+                        await new PullRequestCommenter(session.PullRequests, session.People, organizationUrl)
+                            .ReplyAsync(pullRequest.Id, threadId, draft, token)
+                    ]));
             },
             cancellationToken));
         return command;
@@ -310,7 +319,7 @@ public static class PullRequestWriteModule
                     new RequeueQuery(pullRequest.Id, [.. selected.Order()]),
                     async (session, _, token) =>
                     {
-                        RequeueReport report = await new BuildRequeuer(session.PullRequests, session.Reviews)
+                        RequeueReport report = await new BuildRequeuer(session.PullRequests, session.Reviews, session.People)
                             .RequeueAsync(pullRequest.Id, selected, preview, token);
                         return new WriteOutcome<RequeuedBuildDocument>(report.Builds, report.Failure);
                     },

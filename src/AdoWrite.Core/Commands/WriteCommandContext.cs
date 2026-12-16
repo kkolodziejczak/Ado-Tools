@@ -54,11 +54,11 @@ internal sealed class WriteCommandContext(
                 return new WriteTarget<PostedCommentDocument>(
                     target.Reference,
                     target.Query,
-                    async (session, configuration, requestToken) =>
-                        new WriteOutcome<PostedCommentDocument>([await target.PostAsync(session, configuration.OrganizationUrl, draft, requestToken)]),
+                    (session, configuration, requestToken) => target.PostAsync(session, configuration.OrganizationUrl, draft, requestToken),
                     draft.DryRun,
                     draft.Body,
-                    draft.Attachments);
+                    draft.Attachments,
+                    AlsoResolves: target.Resolves);
             },
             cancellationToken);
 
@@ -74,13 +74,14 @@ internal sealed class WriteCommandContext(
         try
         {
             WriteTarget<TDocument> target = await prepare(cancellationToken);
-            WriteRule rule = target.IsPreview ? WriteRule.Allow : approval.Rules.For(kind, postsReply: target.Body is not null);
+            IReadOnlyList<string> kinds = ApprovalRules.KindsOf(kind, postsReply: target.Body is not null, resolves: target.AlsoResolves);
+            WriteRule rule = target.IsPreview ? WriteRule.Allow : approval.Rules.For(kinds);
             if (rule == WriteRule.Deny)
             {
                 throw new WriteException(
                     "approval",
                     "writeDenied",
-                    $"Not posted. {approval.Rules.DenialOf(kind, postsReply: target.Body is not null)} A dry run still works.",
+                    $"Not posted. {approval.Rules.DenialOf(kinds)} A dry run still works.",
                     ExitCodes.Error);
             }
 
@@ -265,6 +266,7 @@ internal sealed class WriteCommandContext(
 /// the text read from <c>--body</c> or <c>--body-file</c>, which a write waiting for approval keeps, and
 /// <see cref="Attachments"/> the files it uploads. <see cref="Links"/> are other resources it names by ID or
 /// URL, such as a new work item's parent; like the target, each must be in the configured organization.
+/// <see cref="AlsoResolves"/> marks a comment that resolves its thread too.
 /// </summary>
 internal sealed record WriteTarget<TDocument>(
     AdoReference Reference,
@@ -273,7 +275,8 @@ internal sealed record WriteTarget<TDocument>(
     bool IsPreview,
     string? Body = null,
     IReadOnlyList<CommentAttachment>? Attachments = null,
-    IReadOnlyList<AdoReference>? Links = null);
+    IReadOnlyList<AdoReference>? Links = null,
+    bool AlsoResolves = false);
 
 /// <summary>A write waiting in its approval window: nothing was posted yet.</summary>
 internal sealed record PendingWriteDocument(string Outcome, string ApprovalId, string Message)
@@ -284,11 +287,15 @@ internal sealed record PendingWriteDocument(string Outcome, string ApprovalId, s
 /// <summary>What a write did. With a <see cref="Failure"/> the results are partial: the write stopped part-way.</summary>
 internal sealed record WriteOutcome<TDocument>(IReadOnlyList<TDocument> Results, SearchError? Failure = null);
 
-/// <summary>What a comment command posts to: the parsed reference, the query echoed in the envelope, and the post itself.</summary>
+/// <summary>
+/// What a comment command posts to: the parsed reference, the query echoed in the envelope, and the post
+/// itself. <see cref="Resolves"/> marks a comment whose thread is resolved after it is posted.
+/// </summary>
 internal sealed record CommentTarget(
     AdoReference Reference,
     CommentQuery Query,
-    Func<IAdoWriteSession, Uri, CommentDraft, CancellationToken, Task<PostedCommentDocument>> PostAsync);
+    Func<IAdoWriteSession, Uri, CommentDraft, CancellationToken, Task<WriteOutcome<PostedCommentDocument>>> PostAsync,
+    bool Resolves = false);
 
 internal sealed record CommentQuery(
     int Id,

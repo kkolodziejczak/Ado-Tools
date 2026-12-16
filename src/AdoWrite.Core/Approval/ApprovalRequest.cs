@@ -27,6 +27,10 @@ public sealed record ApprovalRequest(string Id, string Kind, IReadOnlyList<strin
     public string? Option(string name) =>
         Arguments.FirstOrDefault(argument => argument.StartsWith(name + "=", StringComparison.Ordinal))?[(name.Length + 1)..];
 
+    /// <summary>Whether a flag such as <c>--resolved</c> is on: given alone, or with the value true.</summary>
+    public bool Flag(string name) =>
+        Arguments.Contains(name, StringComparer.Ordinal) || (bool.TryParse(Option(name), out bool on) && on);
+
     /// <summary>
     /// The write as the person approved it, or null when its dry run plans no change, so nothing is sent:
     /// a pull request or comment that already exists, a status or vote that is already set, builds that
@@ -81,10 +85,13 @@ public sealed record ApprovalRequest(string Id, string Kind, IReadOnlyList<strin
 
     /// <summary>
     /// A dry-run result, or the reply it posts first, that would send something: every write's dry run
-    /// says <c>preview</c> for what it would send, and names what it would leave alone otherwise.
+    /// says <c>preview</c> for what it would send, and names what it would leave alone otherwise. A
+    /// comment posted before with <c>--resolved</c> still plans a change while its thread is not resolved.
     /// </summary>
     private static bool PlansAChange(JsonElement result) =>
-        Text(result, "outcome") == PlannedOutcome || (Object(result, "comment") is { } reply && Text(reply, "outcome") == PlannedOutcome);
+        Text(result, "outcome") == PlannedOutcome
+        || (Object(result, "comment") is { } reply && Text(reply, "outcome") == PlannedOutcome)
+        || (Text(result, "previousThreadStatus") is { } previous && Text(result, "threadStatus") != previous);
 
     private const string PlannedOutcome = CommentOutcomes.Preview;
 

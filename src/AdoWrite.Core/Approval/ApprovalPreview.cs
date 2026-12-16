@@ -9,12 +9,23 @@ namespace AdoWrite.Approval;
 /// </summary>
 public static class ApprovalPreview
 {
-    /// <summary>Everything the write sends: title, repository, reviewers, a new work item's fields, lines, mentions, attachments, vote, status, state, builds and text.</summary>
+    /// <summary>
+    /// Everything the write sends and what it acts on: the pull request or work item by title, the
+    /// thread a reply or status change goes to, repository, reviewers, a new work item's fields, lines,
+    /// mentions, attachments, vote, status, state, builds and text.
+    /// </summary>
     public static IReadOnlyList<string> Lines(JsonElement envelope)
     {
         var lines = new List<string>();
+        var titles = new HashSet<string>(StringComparer.Ordinal);
         foreach (JsonElement result in Results(envelope))
         {
+            // Builds of one pull request each carry its title, which is shown once.
+            if (TargetTitle(result) is { } title && titles.Add(title))
+            {
+                lines.Add(title);
+            }
+
             if (String(result, "sourceRefName") is not null)
             {
                 lines.Add($"Title: {String(result, "title")}");
@@ -49,12 +60,27 @@ public static class ApprovalPreview
                 lines.Add($"Thread status: {previousStatus} → {String(result, "status")}");
             }
 
+            if (String(result, "threadStatus") is { } threadStatus)
+            {
+                lines.Add(String(result, "previousThreadStatus") switch
+                {
+                    null => $"Thread status: {threadStatus} (posted already resolved)",
+                    { } before when before == threadStatus => $"Thread status: {threadStatus} (already resolved)",
+                    { } before => $"Thread status: {before} → {threadStatus}"
+                });
+            }
+
+            JsonElement comment = result.TryGetProperty("comment", out JsonElement nested) && nested.ValueKind == JsonValueKind.Object ? nested : result;
+            if ((Object(result, "thread") ?? Object(comment, "thread")) is { } thread)
+            {
+                AddThread(lines, thread);
+            }
+
             if (String(result, "evaluationId") is { } evaluation)
             {
                 lines.Add($"Build {String(result, "name")} (evaluation {evaluation}, build {Int(result, "buildId") ?? "none yet"}, {String(result, "status")}): {String(result, "outcome")}");
             }
 
-            JsonElement comment = result.TryGetProperty("comment", out JsonElement nested) && nested.ValueKind == JsonValueKind.Object ? nested : result;
             AddComment(lines, comment);
             if (String(result, "description") is { } description)
             {
@@ -160,6 +186,45 @@ public static class ApprovalPreview
 
     private static string? Number(JsonElement item) =>
         item.ValueKind == JsonValueKind.Number ? item.GetInt32().ToString(CultureInfo.InvariantCulture) : null;
+
+    /// <summary>The title of the pull request or work item a write acts on, labelled; null when the result has none.</summary>
+    private static string? TargetTitle(JsonElement result) =>
+        String(result, "pullRequestTitle") is { } pullRequest ? $"Pull request: {pullRequest}"
+        : String(result, "targetTitle") is { } target ? (String(result, "target") == "workItem" ? $"Work item: {target}" : $"Pull request: {target}")
+        : null;
+
+    /// <summary>
+    /// The thread a reply or status change acts on: where it is attached, its first comment, how many
+    /// are between, and its last one, each as the write's result cut them.
+    /// </summary>
+    private static void AddThread(List<string> lines, JsonElement thread)
+    {
+        if (Object(thread, "anchor") is { } anchor)
+        {
+            lines.Add($"Thread on: {String(anchor, "filePath")} lines {Int(anchor, "startLine")}–{Int(anchor, "endLine")}");
+        }
+
+        int count = thread.TryGetProperty("commentCount", out JsonElement value) && value.ValueKind == JsonValueKind.Number ? value.GetInt32() : 0;
+        if (Object(thread, "first") is { } first)
+        {
+            lines.Add(ThreadComment(first));
+        }
+
+        if (count > 2)
+        {
+            lines.Add(count == 3 ? "… 1 more comment …" : $"… {count - 2} more comments …");
+        }
+
+        if (Object(thread, "last") is { } last)
+        {
+            lines.Add(ThreadComment(last));
+        }
+    }
+
+    private static string ThreadComment(JsonElement comment) => $"{String(comment, "author")}: {String(comment, "text")}";
+
+    private static JsonElement? Object(JsonElement element, string name) =>
+        element.TryGetProperty(name, out JsonElement value) && value.ValueKind == JsonValueKind.Object ? value : null;
 
     private static void AddComment(List<string> lines, JsonElement comment)
     {

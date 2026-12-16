@@ -650,6 +650,120 @@ public sealed class ApprovalPromptTests : IDisposable
         Assert.NotNull(_pending.Claim(id));
     }
 
+    [Fact]
+    public async Task Resolve_ShowsTheThreadItClosesAndWhoClosesIt()
+    {
+        _session.FakePullRequests.Threads.Add(new GitPullRequestCommentThread
+        {
+            Id = 87,
+            Status = CommentThreadStatus.Active,
+            ThreadContext = new CommentThreadContext
+            {
+                FilePath = "/src/Upload.cs",
+                RightFileStart = new CommentPosition { Line = 40, Offset = 1 },
+                RightFileEnd = new CommentPosition { Line = 44, Offset = 1 }
+            },
+            Comments =
+            [
+                Fabricated.CommentBy(1, "Why don't we retry on HTTP 429?", Fabricated.Reviewer),
+                Fabricated.CommentBy(2, "Which status codes?", Fabricated.Author, parentId: 1),
+                Fabricated.CommentBy(3, "Only 429 and 503.", Fabricated.Reviewer, parentId: 1),
+                Fabricated.CommentBy(4, "Added a retry with backoff in 3f2a1c.\n\n<!-- ado-write:abc -->", Fabricated.Author, parentId: 1)
+            ]
+        });
+        string id = await Save("pr", "resolve", "42", "--thread", "87");
+        var console = new ScriptedConsole(ConsoleKey.Escape);
+
+        await Prompt(console, id);
+
+        string read = console.Screens[1];
+        Assert.Contains($"Posted as: {Fabricated.Author.DisplayName}", read);
+        Assert.Contains($"  Pull request: {Fabricated.PullRequestTitle}\n  Thread status: active → fixed\n  Thread on: /src/Upload.cs lines 40–44\n"
+            + $"  {Fabricated.Reviewer.DisplayName}: Why don't we retry on HTTP 429?\n  … 2 more comments …\n  {Fabricated.Author.DisplayName}: Added a retry with backoff in 3f2a1c.", read);
+        Assert.Empty(_session.FakePullRequests.StatusUpdates);
+    }
+
+    [Fact]
+    public async Task Reply_ShowsTheThreadItAnswers()
+    {
+        AddThread(7, CommentThreadStatus.Active);
+        string id = await Save("pr", "reply", "42", "--thread", "7", "--body", "Renamed.");
+        var console = new ScriptedConsole(ConsoleKey.Escape);
+
+        await Prompt(console, id);
+
+        Assert.Contains($"  Pull request: {Fabricated.PullRequestTitle}\n  {Fabricated.Reviewer.DisplayName}: Please rename this.\n  \n  Renamed.", console.Screens[1]);
+    }
+
+    [Fact]
+    public async Task CommentResolved_IsPostedAndResolvedWithOneEnter()
+    {
+        _session.FakePullRequests.KeepsCreated = true;
+        string id = await Save("pr", "comment", "42", "--body", "How to test: run the uploader against a throttled endpoint.", "--resolved");
+        var console = new ScriptedConsole(ConsoleKey.Enter);
+
+        await Prompt(console, id);
+
+        string read = console.Screens[1];
+        Assert.Contains("PR 42 · comment, resolved", read);
+        Assert.Contains("  Thread status: fixed (posted already resolved)", read);
+        Assert.Contains("  How to test: run the uploader against a throttled endpoint.", read);
+        Assert.Single(_session.FakePullRequests.CreatedThreads);
+        Assert.Equal([(900, CommentThreadStatus.Fixed)], _session.FakePullRequests.StatusUpdates);
+        Assert.Contains("Done: created · ", console.LastScreen);
+    }
+
+    [Fact]
+    public async Task CommentResolved_PostedEarlierWithItsThreadStillOpen_OnlyResolvesTheThread()
+    {
+        _session.FakePullRequests.KeepsCreated = true;
+        _session.FakePullRequests.UpdateThreadFailure = new OperationCanceledException();
+        string first = await Save("pr", "comment", "42", "--body", "How to test.", "--resolved", "--key", "how-to-test");
+        await Prompt(new ScriptedConsole(ConsoleKey.Enter), first);
+        _session.FakePullRequests.UpdateThreadFailure = null;
+        string again = await Save("pr", "comment", "42", "--body", "How to test.", "--resolved", "--key", "how-to-test");
+        var console = new ScriptedConsole(ConsoleKey.Enter);
+
+        await Prompt(console, again);
+
+        Assert.Contains("  Thread status: active → fixed", console.Screens[1]);
+        Assert.DoesNotContain("Nothing would change", console.Screens[1]);
+        Assert.Single(_session.FakePullRequests.CreatedThreads);
+        Assert.Equal([(900, CommentThreadStatus.Fixed)], _session.FakePullRequests.StatusUpdates);
+        Assert.Contains("Done: duplicate · ", console.LastScreen);
+    }
+
+    [Fact]
+    public async Task VoteAndRequeue_NameThePullRequestByTitle()
+    {
+        string vote = await Save("pr", "vote", "42", "--vote", "approve");
+        var voting = new ScriptedConsole(ConsoleKey.Escape);
+        await Prompt(voting, vote);
+        _session.FakeReviews.Evaluations.AddRange(
+        [
+            FakePullRequestReviewClient.Build(Guid.Parse("00000000-0000-0000-0000-00000000e001"), PolicyEvaluationStatus.Approved, """{"isExpired":true,"buildId":501}""", "CI"),
+            FakePullRequestReviewClient.Build(Guid.Parse("00000000-0000-0000-0000-00000000e002"), PolicyEvaluationStatus.Approved, """{"isExpired":true,"buildId":502}""", "Lint")
+        ]);
+        string requeue = await Save("pr", "requeue", "42");
+        var requeueing = new ScriptedConsole(ConsoleKey.Escape);
+        await Prompt(requeueing, requeue);
+
+        Assert.Contains($"  Pull request: {Fabricated.PullRequestTitle}\n  Vote: ", voting.Screens[1]);
+        Assert.Single(requeueing.Screens[1].Split('\n'), line => line == $"  Pull request: {Fabricated.PullRequestTitle}");
+        Assert.Contains($"Posted as: {Fabricated.Author.DisplayName}", requeueing.Screens[1]);
+    }
+
+    [Fact]
+    public async Task WorkItemComment_NamesTheWorkItemByTitle()
+    {
+        string id = await Save("work-item", "comment", "7", "--body", "Seen it.");
+        var console = new ScriptedConsole(ConsoleKey.Escape);
+
+        await Prompt(console, id);
+
+        Assert.Contains($"  Work item: {Fabricated.WorkItemTitle}\n  \n  Seen it.", console.Screens[1]);
+    }
+
     private static ApprovalRequest Request(string kind, params string[] arguments) =>
         new("20260101-000000-0123abcd", kind, arguments, Fabricated.Organization, DateTimeOffset.UnixEpoch);
 

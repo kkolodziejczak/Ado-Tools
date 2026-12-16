@@ -10,15 +10,38 @@ namespace AdoWrite.Reviews;
 /// The result of <c>pr resolve</c> or <c>pr unresolve</c>. <see cref="Outcome"/> is one of
 /// <see cref="ThreadOutcomes"/>; <see cref="Status"/> is the thread's status after the command, and
 /// <see cref="Comment"/> the reply posted first, when <c>--body</c> or <c>--body-file</c> gave one.
+/// <see cref="Thread"/> is the thread whose status the command decided from, and <see cref="ActingAs"/>
+/// the token owner, whom the change is made as.
 /// </summary>
 public sealed record ThreadStatusDocument(
     string Outcome,
     int PullRequestId,
+    string? PullRequestTitle,
     int ThreadId,
     string Status,
     string PreviousStatus,
     Uri Url,
+    string ActingAs,
+    PullRequestThreadDocument Thread,
     PostedCommentDocument? Comment);
+
+/// <summary>Thread statuses as Azure DevOps counts them and as the read tool names them.</summary>
+internal static class ThreadStatuses
+{
+    /// <summary>
+    /// Azure DevOps shows every status but active and pending as resolved, so resolving such a thread
+    /// changes nothing, and only a resolved thread can be made active.
+    /// </summary>
+    public static bool IsResolved(CommentThreadStatus status) =>
+        status is CommentThreadStatus.Fixed or CommentThreadStatus.WontFix or CommentThreadStatus.Closed or CommentThreadStatus.ByDesign;
+
+    /// <summary>The status as the read tool shows it: <c>active</c>, <c>fixed</c>, <c>wontFix</c>, <c>closed</c>, <c>byDesign</c> or <c>pending</c>.</summary>
+    public static string NameOf(CommentThreadStatus status)
+    {
+        string name = status.ToString();
+        return char.ToLowerInvariant(name[0]) + name[1..];
+    }
+}
 
 public static class ThreadOutcomes
 {
@@ -46,13 +69,6 @@ public static class ThreadKinds
 /// </summary>
 internal sealed class ThreadStatusChanger(IPullRequestCommentClient client, IPeopleDirectory people, Uri organizationUrl)
 {
-    /// <summary>
-    /// Azure DevOps shows every status but active and pending as resolved, so resolving such a thread
-    /// changes nothing, and only a resolved thread can be made active.
-    /// </summary>
-    private static bool IsResolved(CommentThreadStatus status) =>
-        status is CommentThreadStatus.Fixed or CommentThreadStatus.WontFix or CommentThreadStatus.Closed or CommentThreadStatus.ByDesign;
-
     public async Task<WriteOutcome<ThreadStatusDocument>> ChangeAsync(
         int pullRequestId,
         int threadId,
@@ -61,14 +77,17 @@ internal sealed class ThreadStatusChanger(IPullRequestCommentClient client, IPeo
         bool dryRun,
         CancellationToken cancellationToken)
     {
-        (_, PullRequestLocation location) = await PullRequestLookup.FindAsync(client, pullRequestId, cancellationToken);
+        (GitPullRequest pullRequest, PullRequestLocation location) = await PullRequestLookup.FindAsync(client, pullRequestId, cancellationToken);
         // Runs on one thread take turns, so two of them never both decide from the same old status.
         using IDisposable statusLock = await PostLock.AcquireAsync(organizationUrl, $"thread-status:{pullRequestId}:{threadId}", cancellationToken);
         GitPullRequestCommentThread thread = await FindThreadAsync(location, threadId, cancellationToken);
+        PullRequestThreadDocument shown = PullRequestThreadDocument.Of(thread);
+        Person actingAs = await people.GetSignedInUserAsync(cancellationToken);
         PostedCommentDocument? comment = null;
         if (reply is not null)
         {
-            comment = await new PullRequestCommenter(client, people, organizationUrl).ReplyAsync(pullRequestId, threadId, reply, cancellationToken);
+            // The result names the thread once, as it was before the reply.
+            comment = await new PullRequestCommenter(client, people, organizationUrl).ReplyAsync(pullRequestId, threadId, reply, cancellationToken) with { Thread = null };
             if (comment.ThreadId != threadId)
             {
                 throw WriteException.Rejected(
@@ -82,10 +101,20 @@ internal sealed class ThreadStatusChanger(IPullRequestCommentClient client, IPeo
 
         CommentThreadStatus previous = thread.Status;
         CommentThreadStatus wanted = resolve ? CommentThreadStatus.Fixed : CommentThreadStatus.Active;
-        bool unchanged = IsResolved(previous) == resolve;
+        bool unchanged = ThreadStatuses.IsResolved(previous) == resolve;
         Uri url = PullRequestLookup.BrowserUrl(organizationUrl, location, threadId);
         ThreadStatusDocument Document(string outcome, CommentThreadStatus status) =>
-            new(outcome, pullRequestId, threadId, NameOf(status), NameOf(previous), url, comment);
+            new(
+                outcome,
+                pullRequestId,
+                pullRequest.Title,
+                threadId,
+                ThreadStatuses.NameOf(status),
+                ThreadStatuses.NameOf(previous),
+                url,
+                actingAs.DisplayName,
+                shown,
+                comment);
 
         if (unchanged)
         {
@@ -131,12 +160,5 @@ internal sealed class ThreadStatusChanger(IPullRequestCommentClient client, IPeo
             ?? throw WriteException.NotFound(
                 "threadNotFound",
                 $"Pull request {location.PullRequestId} has no thread {threadId}. Read the pull request to find its thread IDs.");
-    }
-
-    /// <summary>The status as the read tool shows it: <c>active</c>, <c>fixed</c>, <c>wontFix</c>, <c>closed</c>, <c>byDesign</c> or <c>pending</c>.</summary>
-    private static string NameOf(CommentThreadStatus status)
-    {
-        string name = status.ToString();
-        return char.ToLowerInvariant(name[0]) + name[1..];
     }
 }
