@@ -19,6 +19,9 @@ public static class LifecycleOutcomes
 {
     public const string Merged = "merged";
     public const string AutoCompleteSet = "autoCompleteSet";
+
+    /// <summary>Azure DevOps took the merge and is still completing it; read the pull request again to see it merged, or why not.</summary>
+    public const string CompletionQueued = "completionQueued";
     public const string Abandoned = "abandoned";
     public const string Reactivated = "reactivated";
     public const string Unchanged = "unchanged";
@@ -80,7 +83,7 @@ public sealed record MergeStrategyName(string Name, GitPullRequestMergeStrategy 
 }
 
 /// <summary>What <c>pr merge</c> asks for. Null <see cref="Strategy"/> keeps the one auto-complete set, or Azure DevOps' default.</summary>
-internal sealed record MergeRequest(MergeStrategyName? Strategy, bool DeleteSourceBranch, bool AutoComplete, string? ApprovedSourceCommit);
+internal sealed record MergeRequest(MergeStrategyName? Strategy, bool DeleteSourceBranch, bool AutoComplete, string? ApprovedSourceCommit, string? ApprovedTargetRefName = null);
 
 /// <summary>
 /// Completes, abandons or reactivates a pull request. A pull request already in the asked status is left
@@ -125,9 +128,10 @@ internal sealed class PullRequestLifecycle(
             throw WriteException.Rejected("pullRequestIsDraft", $"Pull request {pullRequestId} is a draft; publish it first with 'pr update --draft false'.");
         }
 
-        if (request.ApprovedSourceCommit is { } approved && approved != pullRequest.LastMergeSourceCommit?.CommitId)
+        if ((request.ApprovedSourceCommit is { } approved && approved != pullRequest.LastMergeSourceCommit?.CommitId)
+            || (request.ApprovedTargetRefName is { } target && target != pullRequest.TargetRefName))
         {
-            throw WriteException.Rejected("pullRequestChanged", $"Pull request {pullRequestId} got new commits after you approved the merge, so nothing was merged. Read it again and ask for the merge again.");
+            throw WriteException.Rejected("pullRequestChanged", $"Pull request {pullRequestId} got new commits or another target branch after you approved the merge, so nothing was merged. Read it again and ask for the merge again.");
         }
 
         var options = new GitPullRequestCompletionOptions { MergeStrategy = strategy, DeleteSourceBranch = request.DeleteSourceBranch };
@@ -166,7 +170,10 @@ internal sealed class PullRequestLifecycle(
                 new GitPullRequest { Status = PullRequestStatus.Completed, LastMergeSourceCommit = pullRequest.LastMergeSourceCommit, CompletionOptions = options },
                 cancellationToken),
             cancellationToken);
-        return Document(LifecycleOutcomes.Merged, saved.Status == PullRequestStatus.NotSet ? PullRequestStatus.Completed : saved.Status);
+        // Azure DevOps may queue the completion and answer while the pull request is still active; it is merged only once completed.
+        return saved.Status == PullRequestStatus.Completed
+            ? Document(LifecycleOutcomes.Merged, PullRequestStatus.Completed)
+            : Document(LifecycleOutcomes.CompletionQueued, saved.Status == PullRequestStatus.NotSet ? PullRequestStatus.Active : saved.Status);
     }
 
     /// <summary>What Azure DevOps would refuse a merge for now: conflicts, and each blocking policy that hasn't passed.</summary>

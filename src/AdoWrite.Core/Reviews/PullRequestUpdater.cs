@@ -17,7 +17,8 @@ public static class PullRequestUpdateKinds
 /// <summary>
 /// The result of <c>pr update</c>. <see cref="Outcome"/> is <c>updated</c>, <c>unchanged</c> or <c>preview</c>.
 /// <see cref="Changes"/> lists each value the update changes, before and after; a reviewer or work item it
-/// adds has no value before.
+/// adds has no value before. <see cref="Reviewers"/> are the reviewers it adds, by the identity each input
+/// resolved to, which the approval window pins.
 /// </summary>
 public sealed record UpdatedPullRequestDocument(
     string Outcome,
@@ -25,7 +26,10 @@ public sealed record UpdatedPullRequestDocument(
     string PullRequestTitle,
     IReadOnlyList<FieldChangeDocument> Changes,
     Uri Url,
-    string ActingAs);
+    string ActingAs)
+{
+    public IReadOnlyList<MentionDocument> Reviewers { get; init; } = [];
+}
 
 /// <summary>What <c>pr update</c> changes; null leaves a value as it is.</summary>
 internal sealed record PullRequestChange(
@@ -107,7 +111,10 @@ internal sealed class PullRequestUpdater(IAdoWriteSession session, Uri organizat
             }
         }
 
-        return new UpdatedPullRequestDocument(outcome, pullRequestId, change.Title ?? pullRequest.Title ?? string.Empty, changes, PullRequestLookup.BrowserUrl(organizationUrl, location), me.DisplayName);
+        return new UpdatedPullRequestDocument(outcome, pullRequestId, change.Title ?? pullRequest.Title ?? string.Empty, changes, PullRequestLookup.BrowserUrl(organizationUrl, location), me.DisplayName)
+        {
+            Reviewers = reviewers
+        };
     }
 
     private async Task CheckTargetAsync(GitPullRequest pullRequest, string target, CancellationToken cancellationToken)

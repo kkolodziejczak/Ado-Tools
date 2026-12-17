@@ -196,6 +196,48 @@ public sealed class WorkItemUpdateToolTests
     }
 
     [Fact]
+    public async Task Update_LeavesFieldsAlone_ThatAlreadyHoldTheValueOrPerson()
+    {
+        Edits.Items[Fabricated.WorkItemId].Fields["Microsoft.VSTS.Common.Priority"] = 2;
+        Edits.Items[Fabricated.WorkItemId].Fields["Custom.Reviewer"] = new IdentityRef { DisplayName = Fabricated.Reviewer.DisplayName, UniqueName = "reviewer@example.com" };
+
+        int exitCode = await Run("work-item", "update", "7", "--field", "Microsoft.VSTS.Common.Priority=2", "--field", "Custom.Reviewer=reviewer@example.com");
+
+        Assert.Equal(ExitCodes.Success, exitCode);
+        Assert.Empty(Edits.Updates);
+        Assert.Equal("unchanged", Result().GetProperty("outcome").GetString());
+    }
+
+    [Fact]
+    public async Task Update_ReassignsBetweenTwoPeopleWithOneName()
+    {
+        Edits.Items[Fabricated.WorkItemId].Fields["System.AssignedTo"] = new IdentityRef { DisplayName = Fabricated.Reviewer.DisplayName, UniqueName = "old@example.com" };
+
+        int exitCode = await Run("work-item", "update", "7", "--assignee", "reviewer@example.com");
+
+        Assert.Equal(ExitCodes.Success, exitCode);
+        Assert.Equal("reviewer@example.com", Edits.Updates.Single().Patch.Single(operation => operation.Path == "/fields/System.AssignedTo").Value);
+        Assert.Equal($"{Fabricated.Reviewer.DisplayName} (reviewer@example.com)", Result().GetProperty("changes")[0].GetProperty("after").GetString());
+    }
+
+    [Fact]
+    public async Task Update_LeavesADateAloneThatIsTheSameInstant()
+    {
+        Edits.Items[Fabricated.WorkItemId] = FakeWorkItemEditClient.Item(
+            Fabricated.WorkItemId,
+            ("System.TeamProject", Fabricated.Project),
+            ("System.WorkItemType", "Defect"),
+            ("System.Title", "Card declined"),
+            ("System.State", "New"),
+            ("Custom.Due", new DateTime(2026, 12, 31, 0, 0, 0, DateTimeKind.Utc)));
+
+        int exitCode = await Run("work-item", "update", "7", "--field", "Custom.Due=2026-12-31");
+
+        Assert.Equal(ExitCodes.Success, exitCode);
+        Assert.Empty(Edits.Updates);
+    }
+
+    [Fact]
     public async Task Update_SendsNothingWhenTheItemAlreadyLooksAsAsked()
     {
         Edits.Items[Fabricated.WorkItemId].Fields["System.Tags"] = "ready";

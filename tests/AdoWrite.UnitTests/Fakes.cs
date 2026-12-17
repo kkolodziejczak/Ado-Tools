@@ -661,10 +661,13 @@ internal sealed class FakePullRequestUpdateClient(FakePullRequestCommentClient p
 
     public List<Guid> AddedReviewers { get; } = [];
 
+    /// <summary>Answers a completion while the pull request is still active, as Azure DevOps does when it queues the merge.</summary>
+    public bool QueuesCompletion { get; set; }
+
     public Task<GitPullRequest> UpdateAsync(PullRequestLocation location, GitPullRequest update, CancellationToken cancellationToken)
     {
         Updates.Add(update);
-        if (update.Status != PullRequestStatus.NotSet)
+        if (update.Status != PullRequestStatus.NotSet && !(QueuesCompletion && update.Status == PullRequestStatus.Completed))
         {
             pullRequest.Status = update.Status;
         }

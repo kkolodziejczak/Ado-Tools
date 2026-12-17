@@ -52,7 +52,7 @@ internal static class CommentUpdateCommand
                     new CommentEditQuery(target.Reference.Id, target.ThreadId, commentId),
                     async (session, configuration, requestToken) => new WriteOutcome<EditedCommentDocument>(
                     [
-                        await target.EditAsync(session, new CommentEditor(session.People, configuration.OrganizationUrl), commentId, draft, requestToken)
+                        await target.EditAsync(session, new CommentEditor(session.People, configuration.OrganizationUrl, draft.DryRun ? null : context.Plan?.PreviousText), commentId, draft, requestToken)
                     ]),
                     draft.DryRun,
                     draft.Body);

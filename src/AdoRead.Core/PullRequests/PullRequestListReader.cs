@@ -141,6 +141,9 @@ public sealed class PullRequestListReader(
     public const int PageSize = 100;
     public const int MaxScannedPerProject = 1000;
 
+    /// <summary>How many of the newest matches <c>--ready</c> reads the checks of, to find the ready ones among them.</summary>
+    public const int ReadyCandidates = 200;
+
     public async Task<SearchEnvelope<PullRequestListEntry>> ListAsync(
         PullRequestFilter filter,
         int top,
@@ -149,7 +152,8 @@ public sealed class PullRequestListReader(
         bool ready = false)
     {
         PullRequestListQuery query = Echo(filter, top, full: false) with { Ready = ready };
-        Found found = await FindAsync(filter, top, cancellationToken);
+        // Readiness is known only once the checks are read, so --ready looks at more of the newest matches than it returns.
+        Found found = await FindAsync(filter, ready ? Math.Max(top, ReadyCandidates) : top, cancellationToken);
         activity |= ready;
         PullRequestListEntry[] entries = found.Documents
             .Select(document => ToEntry(PullRequestPrivacy.Apply(document, privacy)))
@@ -197,7 +201,7 @@ public sealed class PullRequestListReader(
                 }
             });
         // A pull request whose checks could not be read is not known to be ready, so --ready leaves it out; its error says so.
-        PullRequestListEntry[] shown = ready ? [.. entries.Where(entry => entry.ReadyToMerge == true)] : entries;
+        PullRequestListEntry[] shown = ready ? [.. entries.Where(entry => entry.ReadyToMerge == true).Take(top)] : entries;
         return Envelope(ListKind, "1.0", query, shown, [.. found.Errors, .. activityErrors.OfType<SearchError>()], [PrivacyCategory.People]);
     }
 

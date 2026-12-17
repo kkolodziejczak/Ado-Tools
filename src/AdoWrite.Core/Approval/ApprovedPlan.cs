@@ -6,10 +6,18 @@ namespace AdoWrite.Approval;
 /// <summary>
 /// What the person approved that the post reads again from outside the request: the attached files'
 /// bytes, by their sha256 in order, the pull-request iteration a line comment was shown on, the
-/// revision of a work item whose state changes, and the commit a merge completes. The post checks each and sends nothing when one differs.
+/// revision of a work item whose state changes, the commit and target branch a merge completes, the
+/// approvals a stage decision decides, and the text a comment edit replaces. The post checks each and
+/// sends nothing when one differs.
 /// </summary>
 public sealed record ApprovedPlan(IReadOnlyList<string> AttachmentSha256, int? IterationId, int? Revision = null, string? SourceCommitId = null)
 {
+    public string? TargetRefName { get; init; }
+
+    public IReadOnlyList<Guid>? ApprovalIds { get; init; }
+
+    public string? PreviousText { get; init; }
+
     /// <summary>The plan the approved dry run shows.</summary>
     public static ApprovedPlan From(JsonElement preview)
     {
@@ -36,7 +44,20 @@ public sealed record ApprovedPlan(IReadOnlyList<string> AttachmentSha256, int? I
         string? sourceCommit = comments
             .Select(result => result.TryGetProperty("sourceCommitId", out JsonElement value) && value.ValueKind == JsonValueKind.String ? value.GetString() : null)
             .FirstOrDefault(value => value is not null);
-        return new ApprovedPlan(attachments, iteration, revision, sourceCommit);
+        string? Text(string name) => comments
+            .Select(result => result.TryGetProperty(name, out JsonElement value) && value.ValueKind == JsonValueKind.String ? value.GetString() : null)
+            .FirstOrDefault(value => value is not null);
+        Guid[]? approvals = comments
+            .Select(result => result.TryGetProperty("approvalIds", out JsonElement ids) && ids.ValueKind == JsonValueKind.Array
+                ? ids.EnumerateArray().Select(id => id.GetGuid()).ToArray()
+                : null)
+            .FirstOrDefault(ids => ids is not null);
+        return new ApprovedPlan(attachments, iteration, revision, sourceCommit)
+        {
+            TargetRefName = sourceCommit is null ? null : Text("targetRefName"),
+            ApprovalIds = approvals,
+            PreviousText = Text("previousText")
+        };
     }
 
     /// <summary>Refuses files whose bytes are not the ones approved, before anything is sent.</summary>

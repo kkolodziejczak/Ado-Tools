@@ -406,6 +406,128 @@ public sealed class ApprovalPromptTests : IDisposable
     }
 
     [Fact]
+    public async Task Merge_OfAPullRequestRetargetedAfterItWasShown_IsNotSent()
+    {
+        string id = await Save("pr", "merge", "42");
+        _factory.BeforeSession = session =>
+        {
+            if (session == 3)
+            {
+                _session.FakePullRequests.TargetRefName = "refs/heads/release";
+            }
+        };
+        var console = new ScriptedConsole(Post);
+
+        await Prompt(console, id);
+
+        Assert.Empty(_session.FakeUpdates.Updates);
+        Assert.Contains("pullRequestChanged", console.LastScreen);
+    }
+
+    [Fact]
+    public async Task Merge_KeepsTheStrategyTheWindowShowed()
+    {
+        _session.FakePullRequests.CompletionOptions = new GitPullRequestCompletionOptions { MergeStrategy = GitPullRequestMergeStrategy.Squash };
+        string id = await Save("pr", "merge", "42");
+        _factory.BeforeSession = session =>
+        {
+            if (session == 3)
+            {
+                _session.FakePullRequests.CompletionOptions = new GitPullRequestCompletionOptions { MergeStrategy = GitPullRequestMergeStrategy.Rebase };
+            }
+        };
+        var console = new ScriptedConsole(Post);
+
+        await Prompt(console, id);
+
+        Assert.Equal(GitPullRequestMergeStrategy.Squash, Assert.Single(_session.FakeUpdates.Updates).CompletionOptions.MergeStrategy);
+    }
+
+    [Fact]
+    public async Task StageApproval_OfAStageRunAgainAfterItWasShown_IsNotSent()
+    {
+        string id = await Save("pipeline", "stage", "approve", "9002", "--stage", "Deploy to test", "--project", Fabricated.Project);
+        _factory.BeforeSession = session =>
+        {
+            if (session == 3)
+            {
+                Guid again = Guid.NewGuid();
+                _session.FakePipelines.Timeline.Add(new AdoWrite.AzureDevOps.TimelineEntry(again, FakePipelineClient.CheckpointId, "Checkpoint.Approval", "Approval", null, "inProgress"));
+                _session.FakePipelines.Approvals[again] = new AdoWrite.AzureDevOps.StageApprovalInfo(again, "pending", [Fabricated.Author.DisplayName], null);
+            }
+        };
+        var console = new ScriptedConsole(Post);
+
+        await Prompt(console, id);
+
+        Assert.Empty(_session.FakePipelines.Decisions);
+        Assert.Contains("stageChanged", console.LastScreen);
+    }
+
+    [Fact]
+    public async Task RunCreate_StartsThePipelineTheWindowShowed_EvenIfItsNameMovedMeanwhile()
+    {
+        string id = await Save("pipeline", "run", "create", "Deploy Web", "--branch", "main", "--project", Fabricated.Project);
+        _factory.BeforeSession = session =>
+        {
+            if (session == 3)
+            {
+                _session.FakePipelines.Definitions[0] = new AdoWrite.AzureDevOps.PipelineRef(31, "Deploy Web (old)", @"\Deploy");
+                _session.FakePipelines.Definitions.Add(new AdoWrite.AzureDevOps.PipelineRef(88, "Deploy Web", @"\Deploy"));
+            }
+        };
+        var console = new ScriptedConsole(Post);
+
+        await Prompt(console, id);
+
+        Assert.Equal(31, Assert.Single(_session.FakePipelines.Started).PipelineId);
+    }
+
+    [Fact]
+    public async Task PullRequestUpdate_AddsTheReviewerTheWindowShowed()
+    {
+        _session.FakePeople.Matches["lead@example.com"] = [Fabricated.Author];
+        string id = await Save("pr", "update", "42", "--reviewer", "lead@example.com");
+        _factory.BeforeSession = session =>
+        {
+            if (session == 3)
+            {
+                _session.FakePeople.Matches["lead@example.com"] = [new Person(Guid.NewGuid(), Fabricated.Author.DisplayName)];
+            }
+        };
+        var console = new ScriptedConsole(Post);
+
+        await Prompt(console, id);
+
+        Assert.Equal([Fabricated.Author.Id], _session.FakeUpdates.AddedReviewers);
+    }
+
+    [Fact]
+    public async Task CommentEdit_OfACommentChangedAfterItWasShown_IsNotSent()
+    {
+        _session.FakePullRequests.Threads.Add(new GitPullRequestCommentThread
+        {
+            Id = 7,
+            Status = CommentThreadStatus.Active,
+            Comments = [Fabricated.CommentBy(1, "Retry once.")]
+        });
+        string id = await Save("pr", "comment", "update", "42", "--thread", "7", "--comment", "1", "--body", "Retry three times.");
+        _factory.BeforeSession = session =>
+        {
+            if (session == 3)
+            {
+                _session.FakePullRequests.Threads[0].Comments[0].Content = "Retry twice, edited elsewhere.";
+            }
+        };
+        var console = new ScriptedConsole(Post);
+
+        await Prompt(console, id);
+
+        Assert.Empty(_session.FakePullRequests.CommentUpdates);
+        Assert.Contains("commentChanged", console.LastScreen);
+    }
+
+    [Fact]
     public async Task StateChange_ToAnItemEditedAfterItWasShown_IsNotSent()
     {
         _session.FakeWorkItemEdits.Items[Fabricated.WorkItemId] = Commands.WorkItemUpdateToolTests.BugIn("New");

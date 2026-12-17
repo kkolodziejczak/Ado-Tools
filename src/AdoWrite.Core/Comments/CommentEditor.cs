@@ -51,7 +51,8 @@ public static class CommentEditKinds
 /// comment already carried, so a retry of the command that posted it still finds it. A comment that
 /// already says the new text is left alone, so running the edit again changes nothing.
 /// </summary>
-internal sealed class CommentEditor(IPeopleDirectory people, Uri organizationUrl)
+/// <param name="approvedPrevious">From the approval window: the text the person saw being replaced; a comment that says anything else by then is not edited.</param>
+internal sealed class CommentEditor(IPeopleDirectory people, Uri organizationUrl, string? approvedPrevious = null)
 {
     public async Task<EditedCommentDocument> EditPullRequestCommentAsync(
         IPullRequestCommentClient client,
@@ -77,6 +78,7 @@ internal sealed class CommentEditor(IPeopleDirectory people, Uri organizationUrl
         Person author = await GetAuthorAsync(cancellationToken);
         string previous = comment.Content ?? string.Empty;
         CheckAuthor(comment.Author?.Id, author);
+        CheckUnchanged(previous);
         string text = Compose(draft, author, previous);
         var document = new EditedCommentDocument(
             OutcomeOf(draft, previous, text),
@@ -123,6 +125,7 @@ internal sealed class CommentEditor(IPeopleDirectory people, Uri organizationUrl
         Person author = await GetAuthorAsync(cancellationToken);
         string previous = comment.Text ?? string.Empty;
         CheckAuthor(comment.AuthorId?.ToString(), author);
+        CheckUnchanged(previous);
         string text = Compose(draft, author, previous);
         var document = new EditedCommentDocument(
             OutcomeOf(draft, previous, text),
@@ -149,6 +152,18 @@ internal sealed class CommentEditor(IPeopleDirectory people, Uri organizationUrl
 
     private Task<Person> GetAuthorAsync(CancellationToken cancellationToken) =>
         AzureDevOpsCall.RunAsync(() => people.GetSignedInUserAsync(cancellationToken), cancellationToken);
+
+    private void CheckUnchanged(string previous)
+    {
+        if (approvedPrevious is not null && !Same(approvedPrevious, previous.ReplaceLineEndings("\n")))
+        {
+            throw new WriteException(
+                "azureDevOps",
+                "commentChanged",
+                "The comment changed after you approved the edit, so it was not edited. Read it again and ask for the edit again.",
+                ExitCodes.Error);
+        }
+    }
 
     private static void CheckAuthor(string? authorId, Person author)
     {

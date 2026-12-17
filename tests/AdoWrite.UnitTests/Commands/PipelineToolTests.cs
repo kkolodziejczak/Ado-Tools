@@ -55,6 +55,19 @@ public sealed class PipelineToolTests
     }
 
     [Fact]
+    public async Task RunCreate_WithOtherParametersThanARecentRun_StartsAnother()
+    {
+        await Run("pipeline", "run", "create", "31", "--branch", "main", "--parameter", "environment=test", "--project", Fabricated.Project);
+        _output.GetStringBuilder().Clear();
+
+        int exitCode = await Run("pipeline", "run", "create", "31", "--branch", "main", "--project", Fabricated.Project);
+
+        Assert.Equal(ExitCodes.Success, exitCode);
+        Assert.Equal(2, Pipelines.Started.Count);
+        Assert.Equal("queued", Result().GetProperty("outcome").GetString());
+    }
+
+    [Fact]
     public async Task RunCreate_DryRunLetsAzureDevOpsCheckItAndStartsNothing()
     {
         int exitCode = await Run("pipeline", "run", "create", "Deploy Web", "--branch", "main", "--dry-run", "--project", Fabricated.Project);

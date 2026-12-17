@@ -182,7 +182,7 @@ public static class PipelineWriteModule
                     new RunQuery(run.Id, stageName),
                     async (session, configuration, token) => new WriteOutcome<StageApprovalDocument>(
                     [
-                        await Operator(session, configuration, clock).DecideAsync(ProjectOf(projectName, run, configuration), run.Id, stageName, approve, comment, preview, token)
+                        await Operator(session, configuration, clock).DecideAsync(ProjectOf(projectName, run, configuration), run.Id, stageName, approve, comment, preview, token, preview ? null : context.Plan?.ApprovalIds)
                     ]),
                     preview,
                     comment));

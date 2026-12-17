@@ -60,9 +60,10 @@ internal sealed class WorkItemUpdater(IWorkItemEditClient client, IPeopleDirecto
 
         var patch = new JsonPatchDocument { new JsonPatchOperation { Operation = Operation.Test, Path = "/rev", Value = revision } };
         var changes = new List<FieldChangeDocument>();
-        void Set(string label, string field, string? before, string after, object value)
+        // differs says whether the value changes when the shown text can't tell, such as two people with one name.
+        void Set(string label, string field, string? before, string after, object value, bool? differs = null)
         {
-            if (!string.Equals(before ?? string.Empty, after, StringComparison.Ordinal))
+            if (differs ?? !string.Equals(before ?? string.Empty, after, StringComparison.Ordinal))
             {
                 patch.Add(new JsonPatchOperation { Operation = Operation.Add, Path = $"/fields/{field}", Value = value });
                 changes.Add(new FieldChangeDocument(label, string.IsNullOrEmpty(before) ? null : before, after));
@@ -104,7 +105,7 @@ internal sealed class WorkItemUpdater(IWorkItemEditClient client, IPeopleDirecto
         foreach (FieldValue field in await _resolver.ConvertFieldsAsync(project, type, change.Fields, typeFields, author, cancellationToken))
         {
             int before = patch.Count;
-            Set(field.ReferenceName, field.ReferenceName, Shown(item, field.ReferenceName), field.Shown, field.Value);
+            Set(field.ReferenceName, field.ReferenceName, Shown(item, field.ReferenceName), field.Shown, field.Value, differs: !SameValue(item, field.ReferenceName, field.Value));
             if (field.IsMarkdown && patch.Count > before)
             {
                 WorkItemCreator.Markdown(patch, field.ReferenceName);
@@ -141,7 +142,7 @@ internal sealed class WorkItemUpdater(IWorkItemEditClient client, IPeopleDirecto
         string? assignee,
         WorkItem item,
         Person author,
-        Action<string, string, string?, string, object> set,
+        Action<string, string, string?, string, object, bool?> set,
         CancellationToken cancellationToken)
     {
         if (assignee is null)
@@ -154,7 +155,7 @@ internal sealed class WorkItemUpdater(IWorkItemEditClient client, IPeopleDirecto
         {
             if (before is not null)
             {
-                set("Assigned to", "System.AssignedTo", before, "(nobody)", string.Empty);
+                set("Assigned to", "System.AssignedTo", before, "(nobody)", string.Empty, true);
             }
 
             return;
@@ -162,9 +163,15 @@ internal sealed class WorkItemUpdater(IWorkItemEditClient client, IPeopleDirecto
 
         (MentionDocument person, string account) = await _resolver.ResolvePersonAsync(assignee, "assignee", author, cancellationToken);
         string after = person.DisplayName ?? person.Input;
+
+        // Two people can share a name: then the window names the new one by how the agent named them.
+        if (string.Equals(after, before, StringComparison.Ordinal))
+        {
+            after = $"{after} ({person.Input})";
+        }
         if (!string.Equals(PersonAccount(item, "System.AssignedTo"), account, StringComparison.OrdinalIgnoreCase))
         {
-            set("Assigned to", "System.AssignedTo", before, after, account);
+            set("Assigned to", "System.AssignedTo", before, after, account, true);
         }
     }
 
@@ -265,6 +272,29 @@ internal sealed class WorkItemUpdater(IWorkItemEditClient client, IPeopleDirecto
 
     private static string? PersonAccount(WorkItem item, string field) =>
         item.Fields?.TryGetValue(field, out object? value) == true ? (value as IdentityRef)?.UniqueName ?? value?.ToString() : null;
+
+    /// <summary>
+    /// Whether the item's field already holds <paramref name="wanted"/>, compared by value: a person by account, a
+    /// date as the same instant, a number by value, anything else as text without regard to case (True, true).
+    /// </summary>
+    private static bool SameValue(WorkItem item, string field, object wanted)
+    {
+        if (item.Fields?.TryGetValue(field, out object? current) != true || current is null)
+        {
+            return false;
+        }
+
+        string? text = Convert.ToString(wanted, CultureInfo.InvariantCulture);
+        return current switch
+        {
+            IdentityRef person => string.Equals(person.UniqueName, text, StringComparison.OrdinalIgnoreCase),
+            DateTime date => DateTime.TryParse(text, CultureInfo.InvariantCulture, DateTimeStyles.RoundtripKind, out DateTime asked)
+                && date.ToUniversalTime() == asked.ToUniversalTime(),
+            int or long or double or float or decimal => decimal.TryParse(text, NumberStyles.Float, CultureInfo.InvariantCulture, out decimal number)
+                && Convert.ToDecimal(current, CultureInfo.InvariantCulture) == number,
+            _ => string.Equals(Convert.ToString(current, CultureInfo.InvariantCulture), text, StringComparison.OrdinalIgnoreCase)
+        };
+    }
 
     /// <summary>A field's value as the window shows it: a person by name, anything else as text.</summary>
     private static string? Shown(WorkItem item, string field) => PersonName(item, field);

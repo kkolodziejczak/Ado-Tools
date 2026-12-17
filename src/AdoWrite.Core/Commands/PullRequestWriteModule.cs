@@ -250,7 +250,7 @@ public static class PullRequestWriteModule
                     ? MergeStrategyName.Parse(name) ?? throw WriteException.Rejected("invalidMergeStrategy", "--merge-strategy must be one of " + StrategyNames + ".")
                     : null;
                 bool preview = parseResult.GetValue(dryRun);
-                var request = new MergeRequest(chosen, parseResult.GetValue(deleteSource), parseResult.GetValue(auto), preview ? null : context.Plan?.SourceCommitId);
+                var request = new MergeRequest(chosen, parseResult.GetValue(deleteSource), parseResult.GetValue(auto), preview ? null : context.Plan?.SourceCommitId, preview ? null : context.Plan?.TargetRefName);
                 return Task.FromResult(new WriteTarget<PullRequestLifecycleDocument>(
                     pullRequest,
                     new PullRequestQuery(pullRequest.Id),

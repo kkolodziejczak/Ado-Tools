@@ -1,6 +1,7 @@
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using AdoWrite.Comments;
+using AdoWrite.Pipelines;
 using AdoWrite.Reviews;
 
 namespace AdoWrite.Approval;
@@ -83,6 +84,25 @@ public sealed record ApprovalRequest(string Id, string Kind, IReadOnlyList<strin
                     .OfType<string>()
                     .Select(id => "--evaluation=" + id)
             ],
+            // The strategy the dry run resolved, which may come from auto-complete, so the post can't merge another way.
+            LifecycleKinds.PullRequestMerge =>
+            [
+                .. Without("--merge-strategy"),
+                .. results.Select(result => Text(result, "mergeStrategy")).OfType<string>().Take(1).Select(strategy => "--merge-strategy=" + strategy)
+            ],
+            // The pipeline and project the dry run found, so a pipeline renamed meanwhile can't stand in for it.
+            PipelineKinds.RunCreate when results is [var run] && Number(run, "pipelineId") is { } pipelineId && Text(run, "project") is { } project =>
+            [
+                pipelineId,
+                .. Without("--project").Skip(1),
+                "--project=" + project
+            ],
+            // Reviewers by the identity the dry run resolved, as for a new pull request.
+            PullRequestUpdateKinds.PullRequestUpdate =>
+            [
+                .. Without("--reviewer"),
+                .. Identities(results, "reviewers").Select(id => "--reviewer=" + id)
+            ],
             // The reply the dry run found already posted is left out, so the post only sets the status.
             ThreadKinds.PullRequestResolve or ThreadKinds.PullRequestUnresolve
                 when results.Select(result => Object(result, "comment")).OfType<JsonElement>().Any(reply => Text(reply, "outcome") != PlannedOutcome) =>
@@ -141,6 +161,9 @@ public sealed record ApprovalRequest(string Id, string Kind, IReadOnlyList<strin
 
     private static JsonElement? Object(JsonElement element, string name) =>
         element.TryGetProperty(name, out JsonElement value) && value.ValueKind == JsonValueKind.Object ? value : null;
+
+    private static string? Number(JsonElement element, string name) =>
+        element.TryGetProperty(name, out JsonElement value) && value.ValueKind == JsonValueKind.Number ? value.GetRawText() : null;
 
     private static string? Text(JsonElement element, string name) =>
         element.TryGetProperty(name, out JsonElement value) && value.ValueKind == JsonValueKind.String ? value.GetString() : null;

@@ -148,7 +148,7 @@ Only when the user asks for it.
 Only when the user asks for it.
 
 1. Check it: `ado-write pr merge <id-or-url> --dry-run --compact`. `notReadyToMerge` names what blocks it (a required review, a build, conflicts, a draft). To merge it once they pass, add `--auto`, which sets auto-complete.
-2. Merge it: `ado-write pr merge <id-or-url> --merge-strategy squash --delete-source-branch`: it waits for the user's approval like every write. `outcome` is `merged`, `autoCompleteSet` or `unchanged` (already merged).
+2. Merge it: `ado-write pr merge <id-or-url> --merge-strategy squash --delete-source-branch`: it waits for the user's approval like every write. `outcome` is `merged`, `completionQueued` (Azure DevOps is still completing it: check with `pr show`), `autoCompleteSet` or `unchanged` (already merged).
 3. A pull request that built on the merged one: `ado-write pr update <other-id> --target main`. Other changes go the same way: `--title`, `--body-file`, `--draft false` (publish), `--reviewer`, `--work-item`. To close one without merging: `ado-write pr abandon <id-or-url>`; `pr reactivate` opens it again.
 
 ### Start a deployment, then approve a stage

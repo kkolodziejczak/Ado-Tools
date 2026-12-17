@@ -83,6 +83,19 @@ public sealed class PullRequestListCommandTests
     }
 
     [Fact]
+    public async Task List_ReadyLooksPastBlockedPullRequestsToFillTop()
+    {
+        var source = new FakeListSource { FailingCheckId = 11 };
+        source.Add(Payments, Pr(Payments, 10, creator: Me));
+        source.Add(Payments, Pr(Payments, 11, creator: Me));
+
+        (int exitCode, JsonElement root) = await RunAsync(source, "pr", "list", "--author", "me", "--ready", "--top", "1");
+
+        Assert.Equal(ExitCodes.Success, exitCode);
+        Assert.Equal([10], Ids(root));
+    }
+
+    [Fact]
     public async Task List_ActivityTellsWhetherEachIsReadyToMerge()
     {
         var source = new FakeListSource { FailingCheckId = 11 };

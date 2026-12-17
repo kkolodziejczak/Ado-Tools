@@ -78,6 +78,18 @@ public sealed class PullRequestLifecycleToolTests
     }
 
     [Fact]
+    public async Task Merge_ThatAzureDevOpsQueues_IsNotReportedAsMerged()
+    {
+        _session.FakeUpdates.QueuesCompletion = true;
+
+        int exitCode = await Run("pr", "merge", "42");
+
+        Assert.Equal(ExitCodes.Success, exitCode);
+        Assert.Equal("completionQueued", Result().GetProperty("outcome").GetString());
+        Assert.Equal("active", Result().GetProperty("status").GetString());
+    }
+
+    [Fact]
     public async Task Merge_OfAMergedPullRequest_ChangesNothing()
     {
         _session.FakePullRequests.Status = PullRequestStatus.Completed;

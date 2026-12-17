@@ -151,8 +151,9 @@ internal sealed class PipelineOperator(IPipelineWriteClient client, IPeopleDirec
     private static string Name(PipelineRef pipeline) =>
         pipeline.Folder is { Length: > 1 } folder ? $"{folder.TrimEnd('\\')}\\{pipeline.Name}" : pipeline.Name;
 
+    /// <summary>The same parameters with the same values, no more and no fewer: a run with other values set is another run.</summary>
     private static bool SameParameters(IReadOnlyDictionary<string, string> run, IReadOnlyDictionary<string, string> asked) =>
-        asked.All(parameter => run.TryGetValue(parameter.Key, out string? value) && value == parameter.Value);
+        run.Count == asked.Count && asked.All(parameter => run.TryGetValue(parameter.Key, out string? value) && value == parameter.Value);
 
     public async Task<PipelineRunDocument> CancelAsync(string project, int runId, bool dryRun, CancellationToken cancellationToken)
     {
@@ -181,7 +182,8 @@ internal sealed class PipelineOperator(IPipelineWriteClient client, IPeopleDirec
     /// Approves or rejects what the stage named <paramref name="stage"/> waits for: each approval in its
     /// timeline that is not finished. The stage is matched by its display name or identifier, without regard to case.
     /// </summary>
-    public async Task<StageApprovalDocument> DecideAsync(string project, int runId, string stage, bool approve, string? comment, bool dryRun, CancellationToken cancellationToken)
+    /// <param name="approvedIds">From the approval window: the approvals the person saw; anything else waiting by then is refused.</param>
+    public async Task<StageApprovalDocument> DecideAsync(string project, int runId, string stage, bool approve, string? comment, bool dryRun, CancellationToken cancellationToken, IReadOnlyList<Guid>? approvedIds = null)
     {
         PipelineRunInfo run = await GetRunAsync(project, runId, cancellationToken);
         Person me = await AzureDevOpsCall.RunAsync(() => people.GetSignedInUserAsync(cancellationToken), cancellationToken);
@@ -228,6 +230,12 @@ internal sealed class PipelineOperator(IPipelineWriteClient client, IPeopleDirec
         if (dryRun)
         {
             return Document(PipelineOutcomes.Preview, "pending", decided);
+        }
+
+        // A stage that was run again meanwhile waits for new approvals, which the person never saw.
+        if (approvedIds is not null && !waiting.Select(approval => approval.Id).ToHashSet().SetEquals(approvedIds))
+        {
+            throw WriteException.Rejected("stageChanged", $"Stage '{found.Name}' of run {runId} waits for other approvals than the ones you approved, so nothing was decided. Ask for the decision again.");
         }
 
         foreach (StageApprovalInfo approval in waiting)
