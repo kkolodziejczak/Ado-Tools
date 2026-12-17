@@ -1,6 +1,8 @@
 # Pipelines
 
 ```powershell
+ado-read pipeline list --project Payments --compact
+ado-read pipeline run list --pipeline "Deploy Web" --branch main --project Payments --compact
 ado-read pipeline run list --pr https://dev.azure.com/example/Payments/_git/Payments.Api/pullrequest/412 --compact
 ado-read pipeline run list --pr 412 --project Payments --log-lines 80 --compact
 ado-read pipeline run show https://dev.azure.com/example/Payments/_build/results?buildId=9002 --compact
@@ -8,6 +10,8 @@ ado-read pipeline test list --run 9002 --project Payments --outcome failed --top
 ado-read pipeline run show 9002 --project Payments --step "dotnet Unit Test" --log-lines 500 --compact
 ado-read pipeline test list --run 9002 --project Payments --outcome all --test-run 7001 --skip 1000 --top 1000 --compact
 ```
+
+`pipeline list` lists a project's pipelines (`--project` or the configured project): `id`, `name`, `folder`, `project` and the browser link; `--name` keeps the ones with that name in any folder. The kind is `pipelineList` (schema `1.0`). `pipeline run list --pipeline <name>` lists the newest runs of one pipeline, by name, folder and name such as `\Deploy\Web`, or ID (`pipelineNotFound`, `pipelineAmbiguous`), on `--branch` when given, at most `--top` (default 20, up to 200). Each run has `id`, `buildNumber`, `pipelineId`, `pipeline`, `branch`, `sourceCommitId`, `status` (`notStarted`, `inProgress`, `completed`, …), `result` once it finished, `reason` (such as `manual`, `individualCI` or `pullRequest`), `queuedAtUtc`, `finishedAtUtc` and the browser link; the kind is `pipelineRunList` (schema `1.0`). It answers "did the deploy after my merge start, and how is it going?"; read one run with `pipeline run show`, and start or approve runs with [`ado-write pipeline`](writing.md#running-pipelines-and-approving-stages). `pipeline run list` takes `--pr` or `--pipeline`, not both (`pipelineRequired`, `conflictingOptions`).
 
 `pipeline run list --pr` finds the pull request's validation builds and reports the latest run of each pipeline definition for the pull request's current merge commit. It reads at most 200 recent builds and reports at most 20 definitions, newest first. When the service reports no merge commit, runs are matched by queue order instead, and `headMatch` says which rule applied (`mergeCommit` or `latestQueued`). A pull request with no builds for its head returns `success` with an empty `runs` list.
 

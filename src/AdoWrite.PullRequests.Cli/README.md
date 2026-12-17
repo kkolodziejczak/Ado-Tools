@@ -1,6 +1,6 @@
 # ado-write-pr
 
-Lets an AI agent work on an Azure DevOps pull request on your behalf. It can open pull requests, post comments (general ones or ones attached to lines), reply in threads, resolve and reopen them, requeue build policies, and set your vote. With `--agent`, a comment or pull-request description ends with a visible footer naming the agent and you; without it, no footer is added. Retrying the same command never posts twice. By default every write waits until you approve it in a console window of its own, so the agent can't post on its own. It never edits or deletes comments or completes pull requests.
+Lets an AI agent work on an Azure DevOps pull request on your behalf. It can open pull requests and change them (title, description, target branch, draft, reviewers, work items), merge, abandon and reactivate them, post comments (general ones or ones attached to lines), reply in threads, edit comments you wrote, resolve and reopen threads, requeue build policies, and set your vote. With `--agent`, a comment or pull-request description ends with a visible footer naming the agent and you; without it, no footer is added. Retrying the same command never posts twice. By default every write waits until you approve it in a console window of its own, so the agent can't post on its own. It never deletes comments or pull requests.
 
 Part of [Ado-Tools](https://github.com/kkolodziejczak/Ado-Tools), a set of Azure DevOps tools for agents. To also post on work items, use `ado-write`. To read pull requests, use [`ado-read-pr`](https://www.nuget.org/packages/ado-read-pr).
 
@@ -25,10 +25,14 @@ The first `auth login` asks for your organization, saves your personal access to
 | Command | Does |
 | --- | --- |
 | `create --repository <name-or-id> [--project <name>] --source <branch> --title <text> [--target] [--body] [--agent] [--reviewer] [--work-item] [--draft]` | Opens a pull request, or returns the active one for the same branches |
-| `comment <id-or-url> --body <markdown> [--agent <name>] [--file <path> --line <n>]` | Opens a thread, attached to lines when `--file` is given |
-| `reply <id-or-url> --thread <id> --body <markdown> [--agent <name>]` | Replies in an existing thread |
-| `resolve <id-or-url> --thread <id> [--body <markdown>]` | Marks a thread resolved, after an optional reply |
-| `unresolve <id-or-url> --thread <id> [--body <markdown>]` | Makes a resolved thread active again, after an optional reply |
+| `update <id-or-url> [--title] [--body] [--target <branch>] [--draft true\|false] [--reviewer]... [--work-item]...` | Changes a pull request; `--target main` moves one that built on a merged one |
+| `merge <id-or-url> [--merge-strategy squash\|merge\|rebase\|rebase-merge] [--delete-source-branch] [--auto]` | Merges it once its required reviews and builds passed, or with `--auto` sets auto-complete |
+| `abandon <id-or-url>`, `reactivate <id-or-url>` | Abandons a pull request, or makes an abandoned one active again |
+| `comment create <id-or-url> --body <markdown> [--agent <name>] [--file <path> --line <n>] [--resolved]` | Opens a thread, attached to lines when `--file` is given, resolved at once with `--resolved` |
+| `comment create <id-or-url> --thread <id> --body <markdown> [--agent <name>]` | Replies in an existing thread |
+| `comment update <id-or-url> --thread <id> --comment <id> --body <markdown>` | Replaces the text of a comment you wrote; the window shows the change line by line |
+| `thread resolve <id-or-url> --thread <id> [--body <markdown>]` | Marks a thread resolved, after an optional reply |
+| `thread unresolve <id-or-url> --thread <id> [--body <markdown>]` | Makes a resolved thread active again, after an optional reply |
 | `requeue <id-or-url> [--evaluation <id>]...` | Requeues expired build policies, or the ones you name |
 | `vote <id-or-url> --vote <vote>` | Sets your vote: `approve`, `approve-with-suggestions`, `none`, `wait-for-author` or `reject` |
 | `batch create\|show\|submit` | Collects several writes (`--batch <id>` on each) and approves them in one window |
@@ -43,6 +47,8 @@ ado-write-pr comment create 412 --body "Is this check still needed?" --agent "Cl
 ado-write-pr comment create 412 --thread 7 --body "Thanks, that answers it." --agent "Claude Opus 5.5" --compact
 ado-write-pr thread resolve 412 --thread 7 --body "Renamed in the last push." --agent "Claude Opus 5.5" --compact
 ado-write-pr requeue 412 --dry-run --compact
+ado-write-pr update 413 --target main --compact
+ado-write-pr merge 412 --merge-strategy squash --delete-source-branch --compact
 ado-write-pr vote 412 --vote approve --compact
 ```
 
@@ -53,11 +59,11 @@ By default every write opens a window of its own showing its dry run: type the t
 An administrator decides per command, for everyone on the machine, whether a write asks (the default), posts at once (`allow`) or is refused (`deny`), using the machine-level `ADO_WRITE_APPROVAL` variable on Windows or `/etc/ado-tools/approval` on Linux and macOS. `off` allows every write.
 
 ```powershell
-setx /M ADO_WRITE_APPROVAL "pr vote=allow;work-item comment=deny"     # Windows, in an elevated prompt
+setx /M ADO_WRITE_APPROVAL "pr vote=allow;pr merge=deny"     # Windows, in an elevated prompt
 ```
 
 ```sh
-sudo mkdir -p /etc/ado-tools && echo 'pr vote=allow;work-item comment=deny' | sudo tee /etc/ado-tools/approval     # Linux and macOS
+sudo mkdir -p /etc/ado-tools && echo 'pr vote=allow;pr merge=deny' | sudo tee /etc/ado-tools/approval     # Linux and macOS
 ```
 
 Only the machine-level setting counts. Setting the variable for one shell or one user does nothing, and the file counts only while root owns it and its folder and the user can't write them, so an agent can't change the rules. A value that can't be read is ignored as a whole, and every write asks. [Details](https://github.com/kkolodziejczak/Ado-Tools/blob/master/docs/writing.md#approval-rules)

@@ -1,6 +1,6 @@
 # Build, test, and release validation
 
-Run `./scripts/Invoke-CiChecks.ps1` to execute the full CI pipeline locally: locked restore, formatting check, Release build, tests, packing all nine tools, package content validation, package health checks, and installed-package smoke tests.
+Run `./scripts/Invoke-CiChecks.ps1` to execute the full CI pipeline locally: locked restore, formatting check, Release build, tests, packing all ten tools, package content validation, package health checks, and installed-package smoke tests.
 
 If you want to run the build steps individually from the repository root (the solution uses locked package restores):
 

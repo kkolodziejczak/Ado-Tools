@@ -36,10 +36,12 @@ Withheld fields come back as `null` or empty. `privacy show` shows what is allow
 
 | Command | Returns |
 | --- | --- |
+| `list [--project <name>] [--name <name>]` | The project's pipelines with their folders |
+| `run list --pipeline <name> [--branch <branch>] [--top <n>] [--project <name>]` | The newest runs of one pipeline, for example the deployment after a merge |
 | `run list --pr <id-or-url> [--project <name>] [--repository <name>] [--log-lines <1..500>]` | The latest run of every pipeline for the pull request's current commit, each one diagnosed |
 | `run show <id-or-url> [--project <name>] [--log-lines <1..500>] [--step <name>]` | One build, diagnosed, with the timing of every step and test run |
 | `test list --run <id-or-url> [--project <name>] [--outcome failed\|all] [--top <n>] [--test-run <id> [--skip <n>]]` | One build's test results (only failed ones by default) |
-| `project list`, `team list` | Projects and teams you can use as `--project` |
+| `project list`, `team list`, `repository list [--project <name>]` | Projects, teams and repositories you can use as `--project` and `--repository` |
 | `config`, `auth`, `privacy` | Settings, the stored token, and the content policy |
 
 ```powershell

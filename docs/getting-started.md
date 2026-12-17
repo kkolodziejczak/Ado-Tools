@@ -1,29 +1,30 @@
 # Getting started
 
-This repository ships six read-only .NET tools that retrieve Azure DevOps work-item, pull-request, pipeline, Wiki, and sprint context as stable JSON for humans and AI agents, and three write tools that open pull requests, create work items and change their state, post comments, resolve threads, requeue pull-request builds and vote on your behalf. The read tools never edit Azure DevOps, vote, reply to reviews, or write credentials to files or output. They never retrieve arbitrary repository content: only one selected Wiki-backed Markdown file may be read through the exact Wiki Git-path handoff. The write tools open pull requests, create work items and move them to another state, add comments (a work-item discussion comment, a pull-request thread, general or attached to lines, or a reply in a pull-request thread, optionally with uploaded files), resolve and reopen pull-request threads, requeue a pull request's build policies, and set your vote on a pull request. Files attached to a work-item comment create are also added to the work item's Attachments; apart from that and a state change, the write tools never edit or delete comments, complete pull requests, or change a field of an existing work item (see [Writing comments](writing.md#writing-comments), [Creating pull requests](writing.md#creating-pull-requests), [Creating work items](writing.md#creating-work-items), [Changing a work item's state](writing.md#changing-a-work-items-state), [Resolving and reopening threads](writing.md#resolving-and-reopening-threads) and [Requeueing builds and voting](writing.md#requeueing-builds-and-voting)).
+This repository ships six read-only .NET tools that retrieve Azure DevOps work-item, pull-request, pipeline, Wiki, and sprint context as stable JSON for humans and AI agents, and four write tools that act in Azure DevOps on your behalf, each write after you approve it. The read tools never edit Azure DevOps, vote, reply to reviews, or write credentials to files or output. They never retrieve arbitrary repository content: only one selected Wiki-backed Markdown file may be read through the exact Wiki Git-path handoff. The write tools open, change, merge, abandon and reactivate pull requests; create work items and change them; add comments (a work-item discussion comment, a pull-request thread, general or attached to lines, or a reply in a pull-request thread, optionally with uploaded files) and edit your own; resolve and reopen pull-request threads; requeue a pull request's build policies; set your vote on a pull request; start and cancel pipeline runs; and approve or reject the approval a stage waits for. Files attached to a work-item comment are also added to the work item's Attachments. The write tools never delete comments, work items, pull requests or branches, except a merged pull request's source branch with `pr merge --delete-source-branch` (see [Writing comments](writing.md#writing-comments), [Editing comments](writing.md#editing-comments), [Creating pull requests](writing.md#creating-pull-requests), [Changing a pull request](writing.md#changing-a-pull-request), [Merging, abandoning and reactivating](writing.md#merging-abandoning-and-reactivating), [Creating work items](writing.md#creating-work-items), [Changing a work item](writing.md#changing-a-work-item), [Resolving and reopening threads](writing.md#resolving-and-reopening-threads), [Requeueing builds and voting](writing.md#requeueing-builds-and-voting) and [Running pipelines and approving stages](writing.md#running-pipelines-and-approving-stages)).
 
 ## Tools
 
-`ado-read` is the umbrella tool and contains every feature. Five slice tools each contain one feature, so an agent or a team can install only what it needs. Every read tool shares the same JSON contract, `config`, `auth`, `privacy`, and the same `project list` and `team list` discovery commands.
+`ado-read` is the umbrella tool and contains every feature. Five slice tools each contain one feature, so an agent or a team can install only what it needs. Every read tool shares the same JSON contract, `config`, `auth`, `privacy`, and the same `project list`, `team list` and `repository list` discovery commands.
 
-Every tool's package ID is also its command, so `dotnet tool install --global ado-read-pr` installs `ado-read-pr`, and `dnx ado-read-pr show 412` runs it without installing. Commands follow one pattern, `<resource> [<child>] <verb> [<id-or-url>]`: singular nouns (`pr`, `work-item`, `wiki`, `sprint`, `pipeline`, `project`, `team`), and the verbs `show` (one item), `list` (many) and `search` (by text).
-
-| Package ID and command | Commands |
-| --- | --- |
-| `ado-read` | `config`, `auth`, `privacy`, `project list`, `team list`, `pr show <id-or-url>`, `pr list`, `work-item show <id-or-url>`, `work-item list`, `work-item type list`, `wiki list`, `wiki page list\|show\|search`, `sprint list\|show`, `pipeline run list --pr <id-or-url>`, `pipeline run show <id-or-url>`, `pipeline test list --run <id-or-url>` |
-| `ado-read-pr` | `show <id-or-url>`, `list [filters]`, `config`, `auth`, `privacy`, `project list`, `team list` |
-| `ado-read-work-item` | `show <id-or-url> [--download-images]`, `list [filters \| --wiql]`, `type list`, `config`, `auth`, `privacy`, `project list`, `team list` |
-| `ado-read-wiki` | `list`, `page list\|show\|search`, `config`, `auth`, `privacy`, `project list`, `team list` |
-| `ado-read-sprint` | `list`, `show`, `config`, `auth`, `privacy`, `project list`, `team list` |
-| `ado-read-pipeline` | `run list --pr <id-or-url>`, `run show <id-or-url>`, `test list --run <id-or-url>`, `config`, `auth`, `privacy`, `project list`, `team list` |
-
-The write tools are separate packages, so installing a read tool never gives an agent the ability to post. They share `config`, `auth` and the token with the read tools; they have no `privacy`, `project list` or `team list` commands because they return no Azure DevOps content. By default, every write waits until you approve it in its own approval window (`approval open <id>`); see [Approving writes](writing.md#approving-writes).
+Every tool's package ID is also its command, so `dotnet tool install --global ado-read-pr` installs `ado-read-pr`, and `dnx ado-read-pr show 412` runs it without installing. Commands follow one pattern, `<resource> [<child>] <verb> [<id-or-url>]`, resource first: singular nouns (`pr`, `work-item`, `wiki`, `sprint`, `pipeline`, `project`, `team`, `repository`) with child nouns such as `pr comment`, `pr thread`, `pipeline run` and `pipeline stage`, and the verbs `show` (one item), `list` (many) and `search` (by text).
 
 | Package ID and command | Commands |
 | --- | --- |
-| `ado-write` | `config`, `auth`, `approval open <id>`, `batch create\|show\|submit`, `pr create\|comment\|reply\|resolve\|unresolve\|requeue\|vote`, `work-item create\|update\|comment` |
-| `ado-write-pr` | `create`, `comment <id-or-url>`, `reply <id-or-url>`, `resolve <id-or-url>`, `unresolve <id-or-url>`, `requeue <id-or-url>`, `vote <id-or-url>`, `approval open <id>`, `batch create\|show\|submit`, `config`, `auth` |
-| `ado-write-work-item` | `create`, `update <id-or-url>`, `comment <id-or-url>`, `approval open <id>`, `batch create\|show\|submit`, `config`, `auth` |
+| `ado-read` | `config`, `auth`, `privacy`, `project list`, `team list`, `repository list`, `pr show <id-or-url>`, `pr list`, `work-item show <id-or-url>`, `work-item list`, `work-item type list`, `wiki list`, `wiki page list\|show\|search`, `sprint list\|show`, `pipeline list`, `pipeline run list --pr <id-or-url>\|--pipeline <name>`, `pipeline run show <id-or-url>`, `pipeline test list --run <id-or-url>` |
+| `ado-read-pr` | `show <id-or-url>`, `list [filters]`, `config`, `auth`, `privacy`, `project list`, `team list`, `repository list` |
+| `ado-read-work-item` | `show <id-or-url> [--download-images]`, `list [filters \| --wiql]`, `type list`, `config`, `auth`, `privacy`, `project list`, `team list`, `repository list` |
+| `ado-read-wiki` | `list`, `page list\|show\|search`, `config`, `auth`, `privacy`, `project list`, `team list`, `repository list` |
+| `ado-read-sprint` | `list`, `show`, `config`, `auth`, `privacy`, `project list`, `team list`, `repository list` |
+| `ado-read-pipeline` | `list`, `run list --pr <id-or-url>\|--pipeline <name>`, `run show <id-or-url>`, `test list --run <id-or-url>`, `config`, `auth`, `privacy`, `project list`, `team list`, `repository list` |
+
+The write tools are separate packages, so installing a read tool never gives an agent the ability to post. They share `config`, `auth` and the token with the read tools; they have no `privacy`, `project list`, `team list` or `repository list` commands because they return no Azure DevOps content. By default, every write waits until you approve it in its own approval window (`approval open <id>`); see [Approving writes](writing.md#approving-writes).
+
+| Package ID and command | Commands |
+| --- | --- |
+| `ado-write` | `config`, `auth`, `approval open <id>`, `batch create\|show\|submit`, `pr create\|update\|merge\|abandon\|reactivate\|requeue\|vote`, `pr comment create\|update`, `pr thread resolve\|unresolve`, `work-item create\|update`, `work-item comment create\|update`, `pipeline run create\|cancel`, `pipeline stage approve\|reject` |
+| `ado-write-pr` | `create`, `update <id-or-url>`, `merge <id-or-url>`, `abandon <id-or-url>`, `reactivate <id-or-url>`, `comment create\|update <id-or-url>`, `thread resolve\|unresolve <id-or-url>`, `requeue <id-or-url>`, `vote <id-or-url>`, `approval open <id>`, `batch create\|show\|submit`, `config`, `auth` |
+| `ado-write-work-item` | `create`, `update <id-or-url>`, `comment create\|update <id-or-url>`, `approval open <id>`, `batch create\|show\|submit`, `config`, `auth` |
+| `ado-write-pipeline` | `run create <pipeline>`, `run cancel <run>`, `stage approve\|reject <run>`, `approval open <id>`, `batch create\|show\|submit`, `config`, `auth` |
 
 In a slice tool the feature name moves into the executable, so `ado-read-wiki page show <url>`, `ado-read-sprint show` and `ado-read-pipeline run list --pr <url>` are the paths there. Commands of another feature are rejected with `invalidArguments`. All examples below use the umbrella `ado-read` paths.
 
@@ -50,6 +51,7 @@ dotnet pack src/AdoRead.Pipelines.Cli/AdoRead.Pipelines.Cli.csproj --no-build --
 dotnet pack src/AdoWrite.Cli/AdoWrite.Cli.csproj --no-build --configuration Release
 dotnet pack src/AdoWrite.PullRequests.Cli/AdoWrite.PullRequests.Cli.csproj --no-build --configuration Release
 dotnet pack src/AdoWrite.WorkItems.Cli/AdoWrite.WorkItems.Cli.csproj --no-build --configuration Release
+dotnet pack src/AdoWrite.Pipelines.Cli/AdoWrite.Pipelines.Cli.csproj --no-build --configuration Release
 ```
 
 Install one package into an isolated local tool path. Replace the name for another tool from the table above:
@@ -71,6 +73,7 @@ dotnet tool install --global ado-read-pipeline
 dotnet tool install --global ado-write
 dotnet tool install --global ado-write-pr
 dotnet tool install --global ado-write-work-item
+dotnet tool install --global ado-write-pipeline
 ```
 
 Updating or uninstalling a tool remains local to the caller, for example:
@@ -134,7 +137,7 @@ A read or write command with no stored token fails with `missingPat` (exit 5) an
 
 When Azure DevOps refuses the token (`unauthorized` or `forbidden`, exit 5), the error names the scopes that command needs and the login command that replaces the token. Azure DevOps does not say which scope is missing, so the message lists all the scopes the command uses. A token refused as soon as a command connects, for example because it expired, fails with `unauthorized` in the `authentication` scope, and its message names only the login command, because no scope helps there.
 
-All nine tools share one token per organization and the same configuration file, so `auth login` in any of them signs in all of them, and `auth logout` in any of them signs them all out. `ado-write auth login` (or `ado-write-pr auth login`, `ado-write-work-item auth login`) asks for no privacy level, because the write tools return no Azure DevOps content; until you run `privacy set` in a read tool, read commands fail with `privacyPolicyRequired`.
+All ten tools share one token per organization and the same configuration file, so `auth login` in any of them signs in all of them, and `auth logout` in any of them signs them all out. `ado-write auth login` (or `ado-write-pr auth login`, `ado-write-work-item auth login`) asks for no privacy level, because the write tools return no Azure DevOps content; until you run `privacy set` in a read tool, read commands fail with `privacyPolicyRequired`.
 
 Earlier prereleases kept the write tools' token separately, under `<organization>#write`. `auth login` and `auth logout` remove that entry when they find it and report `legacyWriteTokenRemoved: true`. After upgrading, run `auth login` once with a token that has both the read and the write scopes you use.
 

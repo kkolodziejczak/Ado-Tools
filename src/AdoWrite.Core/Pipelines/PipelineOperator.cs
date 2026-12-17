@@ -194,7 +194,7 @@ internal sealed class PipelineOperator(IPipelineWriteClient client, IPeopleDirec
         foreach (TimelineEntry record in approvalRecords)
         {
             StageApprovalInfo approval = await AzureDevOpsCall.RunAsync(() => client.GetApprovalAsync(project, record.Id, cancellationToken), cancellationToken);
-            if (approval.Status is "pending" or "undefined")
+            if (approval.Status == "pending")
             {
                 waiting.Add(approval);
             }

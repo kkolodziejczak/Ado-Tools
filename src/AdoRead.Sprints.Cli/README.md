@@ -41,7 +41,7 @@ Withheld fields come back as `null` or empty. `privacy show` shows what is allow
 | --- | --- |
 | `list [--timeframe current\|past\|future]` | The team's sprints |
 | `show [--sprint <name-or-path>] [--state <state>]...` | One sprint (the current one by default) with its work items |
-| `project list`, `team list [--project <name>] [--all]` | The projects and teams you can access |
+| `project list`, `team list [--project <name>] [--all]`, `repository list [--project <name>]` | The projects, teams and Git repositories you can access |
 | `config`, `auth`, `privacy` | Settings, the stored token, and the content policy |
 
 ```powershell

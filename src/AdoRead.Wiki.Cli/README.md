@@ -40,7 +40,7 @@ Withheld fields come back as `null` or empty. `privacy show` shows what is allow
 | `page list --wiki <id-or-name> [--project <name>] [--top <1..100>]` | Page summaries, one page of results at a time |
 | `page show [<wiki-url>] [--path <page> \| --page-id <id> \| --git-path <file.md>]` | One page's Markdown |
 | `page search <text> [--project <name> \| --all-projects] [--top <1..25>]` | Search hits, each with the arguments to read it |
-| `project list`, `team list` | The projects and teams you can access |
+| `project list`, `team list`, `repository list [--project <name>]` | The projects, teams and Git repositories you can access |
 | `config`, `auth`, `privacy` | Settings, the stored token, and the content policy |
 
 ```powershell

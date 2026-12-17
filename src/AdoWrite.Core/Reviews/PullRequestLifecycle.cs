@@ -178,7 +178,7 @@ internal sealed class PullRequestLifecycle(
             case PullRequestAsyncStatus.Conflicts:
                 blockers.Add("it has merge conflicts");
                 break;
-            case PullRequestAsyncStatus.Queued or PullRequestAsyncStatus.NotSet:
+            case PullRequestAsyncStatus.Queued:
                 blockers.Add("Azure DevOps is still checking whether it merges cleanly");
                 break;
             case PullRequestAsyncStatus.Failure or PullRequestAsyncStatus.RejectedByPolicy:
