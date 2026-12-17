@@ -16,11 +16,40 @@ public enum ScreenTone
     Failed,
 
     /// <summary>The code that posts a write, drawn to stand out.</summary>
-    Code
+    Code,
+
+    /// <summary>A value as it is now, which the write replaces: red.</summary>
+    Before,
+
+    /// <summary>The value the write sets: green.</summary>
+    After,
+
+    /// <summary>A line of text the write takes out: red on a dark red band.</summary>
+    Removed,
+
+    /// <summary>A line of text the write puts in: green on a dark green band.</summary>
+    Added
 }
 
-/// <summary>One line of the window. <see cref="Accent"/> is a part of the text drawn in <see cref="AccentTone"/>.</summary>
-public sealed record ScreenLine(string Text, ScreenTone Tone = ScreenTone.Normal, string? Accent = null, ScreenTone AccentTone = ScreenTone.Code);
+/// <summary>A part of a line, drawn in its own tone.</summary>
+public sealed record ScreenSpan(string Text, ScreenTone Tone = ScreenTone.Normal);
+
+/// <summary>One line of the window, in parts that each have a tone.</summary>
+public sealed record ScreenLine(IReadOnlyList<ScreenSpan> Spans)
+{
+    public ScreenLine(string text, ScreenTone tone = ScreenTone.Normal)
+        : this([new ScreenSpan(text, tone)])
+    {
+    }
+
+    public string Text => string.Concat(Spans.Select(span => span.Text));
+
+    /// <summary>The line with <paramref name="prefix"/> before it, in the tone of its first part.</summary>
+    public ScreenLine Indented(string prefix) => new([new ScreenSpan(prefix, Spans[0].Tone), .. Spans]);
+
+    /// <summary>The line with every part made printable.</summary>
+    public ScreenLine Printable() => new([.. Spans.Select(span => span with { Text = ApprovalScreen.Printable(span.Text) })]);
+}
 
 /// <summary>The batch a write is shown in: the batch ID, the write's place in it from 0, and every write with its state.</summary>
 public sealed record BatchView(string Id, int Index, IReadOnlyList<BatchItemOutcome> Items)
@@ -118,7 +147,7 @@ public static class ApprovalScreen
         {
             PromptStage.Loading => [new ScreenLine("Running the dry run…", ScreenTone.Dim)],
             PromptStage.PreviewFailed => [new ScreenLine($"The dry run failed, so this write can't be posted: {note}", ScreenTone.Failed)],
-            _ when preview is { } shown => ApprovalPreview.Lines(shown).Select(line => new ScreenLine("  " + line)),
+            _ when preview is { } shown => ApprovalPreview.Lines(shown).Select(line => line.Indented("  ")),
             _ => []
         });
         lines.Add(new(string.Empty));
@@ -147,7 +176,7 @@ public static class ApprovalScreen
             PromptStage.PreviewFailed => [new ScreenLine(CloseKey)],
             _ => []
         });
-        return [.. lines.Select(line => line with { Text = Printable(line.Text) })];
+        return [.. lines.Select(line => line.Printable())];
     }
 
     /// <summary>
@@ -168,7 +197,8 @@ public static class ApprovalScreen
             yield return new($"Code {wrong} is not {entry.Code}. Type it again.", ScreenTone.Failed);
         }
 
-        yield return new(keys, Accent: entry.Code);
+        int at = keys.IndexOf(entry.Code, StringComparison.Ordinal);
+        yield return new([new(keys[..at]), new(entry.Code, ScreenTone.Code), new(keys[(at + entry.Code.Length)..])]);
         yield return new($"Code: {entry.Typed}_" + (entry.CancelArmed ? "    Esc pressed: Enter cancels, any other key goes back." : string.Empty));
     }
 
@@ -183,15 +213,16 @@ public static class ApprovalScreen
         {
             string state = index == batch.Index ? "now" : item.State;
             return new ScreenLine(
-                $"{(index == batch.Index ? ">" : " ")} {item.Item,2}  {item.Write.PadRight(width)}    {state}",
-                Accent: state,
-                AccentTone: state switch
+            [
+                new($"{(index == batch.Index ? ">" : " ")} {item.Item,2}  {item.Write.PadRight(width)}    "),
+                new(state, state switch
                 {
                     "now" => ScreenTone.Warning,
                     BatchItemStates.Posted => ScreenTone.Posted,
                     BatchItemStates.Failed or BatchItemStates.NotPosted => ScreenTone.Failed,
                     _ => ScreenTone.Dim
-                });
+                })
+            ]);
         });
     }
 
@@ -215,7 +246,7 @@ public static class ApprovalScreen
         lines.Add(new(string.Empty));
         lines.Add(new("The agent reads this with 'batch show'.", ScreenTone.Dim));
         lines.Add(new(CloseKey));
-        return [.. lines.Select(line => line with { Text = Printable(line.Text) })];
+        return [.. lines.Select(line => line.Printable())];
     }
 
     /// <summary>A screen with one message, for a write that cannot be shown.</summary>

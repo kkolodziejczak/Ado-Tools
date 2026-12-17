@@ -14,25 +14,25 @@ public static class ApprovalPreview
     /// thread a reply or status change goes to, repository, reviewers, a new work item's fields, lines,
     /// mentions, attachments, vote, status, state, builds and text.
     /// </summary>
-    public static IReadOnlyList<string> Lines(JsonElement envelope)
+    public static IReadOnlyList<ScreenLine> Lines(JsonElement envelope)
     {
-        var lines = new List<string>();
+        var lines = new List<ScreenLine>();
         var titles = new HashSet<string>(StringComparer.Ordinal);
         foreach (JsonElement result in Results(envelope))
         {
             // Builds of one pull request each carry its title, which is shown once.
             if (TargetTitle(result) is { } title && titles.Add(title))
             {
-                lines.Add(title);
+                lines.Add(new(title));
             }
 
             if (String(result, "sourceRefName") is not null)
             {
-                lines.Add($"Title: {String(result, "title")}");
-                lines.Add($"Repository: {String(result, "project")}/{String(result, "repository")}  {Branch(String(result, "sourceRefName"))} → {Branch(String(result, "targetRefName"))}");
+                lines.Add(new($"Title: {String(result, "title")}"));
+                lines.Add(new($"Repository: {String(result, "project")}/{String(result, "repository")}  {Branch(String(result, "sourceRefName"))} → {Branch(String(result, "targetRefName"))}"));
                 if (Bool(result, "isDraft"))
                 {
-                    lines.Add("Draft: yes");
+                    lines.Add(new("Draft: yes"));
                 }
 
                 AddList(lines, "Reviewers", result, "reviewers", PersonName);
@@ -46,27 +46,27 @@ public static class ApprovalPreview
 
             if (String(result, "previousVote") is { } previousVote)
             {
-                lines.Add($"Vote: {previousVote} → {String(result, "vote")}");
+                lines.Add(Change("Vote", previousVote, String(result, "vote")));
             }
 
             if (String(result, "previousState") is { } previousState)
             {
-                lines.Add($"{String(result, "type")} {Int(result, "workItemId")}: {String(result, "title")}");
-                lines.Add($"State: {previousState} → {String(result, "state")}" + (String(result, "reason") is { } reason ? $" (reason: {reason})" : string.Empty));
+                lines.Add(new($"{String(result, "type")} {Int(result, "workItemId")}: {String(result, "title")}"));
+                lines.Add(Change("State", previousState, String(result, "state"), String(result, "reason") is { } reason ? $" (reason: {reason})" : string.Empty));
             }
 
             if (String(result, "previousStatus") is { } previousStatus)
             {
-                lines.Add($"Thread status: {previousStatus} → {String(result, "status")}");
+                lines.Add(Change("Thread status", previousStatus, String(result, "status")));
             }
 
             if (String(result, "threadStatus") is { } threadStatus)
             {
                 lines.Add(String(result, "previousThreadStatus") switch
                 {
-                    null => $"Thread status: {threadStatus} (posted already resolved)",
-                    { } before when before == threadStatus => $"Thread status: {threadStatus} (already resolved)",
-                    { } before => $"Thread status: {before} → {threadStatus}"
+                    null => new($"Thread status: {threadStatus} (posted already resolved)"),
+                    { } before when before == threadStatus => new($"Thread status: {threadStatus} (already resolved)"),
+                    { } before => Change("Thread status", before, threadStatus)
                 });
             }
 
@@ -78,20 +78,24 @@ public static class ApprovalPreview
 
             if (String(result, "evaluationId") is { } evaluation)
             {
-                lines.Add($"Build {String(result, "name")} (evaluation {evaluation}, build {Int(result, "buildId") ?? "none yet"}, {String(result, "status")}): {String(result, "outcome")}");
+                lines.Add(new($"Build {String(result, "name")} (evaluation {evaluation}, build {Int(result, "buildId") ?? "none yet"}, {String(result, "status")}): {String(result, "outcome")}"));
             }
 
             AddComment(lines, comment);
             if (String(result, "description") is { } description)
             {
                 // A description is posted as it stands, so every line of it is shown.
-                lines.Add(string.Empty);
-                lines.AddRange(description.ReplaceLineEndings("\n").Split('\n'));
+                lines.Add(new(string.Empty));
+                lines.AddRange(description.ReplaceLineEndings("\n").Split('\n').Select(line => new ScreenLine(line)));
             }
         }
 
-        return lines.Count > 0 ? lines : ["(no change)"];
+        return lines.Count > 0 ? lines : [new("(no change)")];
     }
+
+    /// <summary>A value the write changes: <c>label: before → after</c>, the value now in red and the new one in green.</summary>
+    internal static ScreenLine Change(string label, string? before, string? after, string suffix = "") =>
+        new([new($"{label}: "), new(before ?? "(none)", ScreenTone.Before), new(" → ", ScreenTone.Dim), new(after ?? "(none)", ScreenTone.After), new(suffix)]);
 
     /// <summary>Who the write is posted as: the token owner the dry run names.</summary>
     public static string? ActingAs(JsonElement envelope) =>
@@ -141,27 +145,27 @@ public static class ApprovalPreview
     }
 
     /// <summary>Every field a new work item is created with; the body follows as its text.</summary>
-    private static void AddNewWorkItem(List<string> lines, JsonElement result, string bodyField)
+    private static void AddNewWorkItem(List<ScreenLine> lines, JsonElement result, string bodyField)
     {
         if (String(result, "outcome") == "existing")
         {
-            lines.Add($"Already created as work item {Int(result, "workItemId")} (existing), so it is not created again");
+            lines.Add(new($"Already created as work item {Int(result, "workItemId")} (existing), so it is not created again"));
         }
 
-        lines.Add($"{String(result, "type")}: {String(result, "title")}");
-        lines.Add($"Project: {String(result, "project")}");
+        lines.Add(new($"{String(result, "type")}: {String(result, "title")}"));
+        lines.Add(new($"Project: {String(result, "project")}"));
         AddText(lines, "Area", result, "areaPath");
         AddText(lines, "Sprint", result, "iterationPath");
         AddText(lines, "State", result, "state");
         if (result.TryGetProperty("assignedTo", out JsonElement assignee) && assignee.ValueKind == JsonValueKind.Object)
         {
-            lines.Add($"Assigned to: {PersonName(assignee)}");
+            lines.Add(new($"Assigned to: {PersonName(assignee)}"));
         }
 
         AddList(lines, "Tags", result, "tags", tag => tag.GetString());
         if (Int(result, "parentId") is { } parent)
         {
-            lines.Add($"Parent: work item {parent}");
+            lines.Add(new($"Parent: work item {parent}"));
         }
 
         AddList(lines, "Pull requests", result, "pullRequests", Number);
@@ -169,18 +173,18 @@ public static class ApprovalPreview
         {
             foreach (JsonProperty field in fields.EnumerateObject())
             {
-                lines.Add($"{field.Name}: {field.Value.GetString()}");
+                lines.Add(new($"{field.Name}: {field.Value.GetString()}"));
             }
         }
 
-        lines.Add($"Body goes to: {bodyField}");
+        lines.Add(new($"Body goes to: {bodyField}"));
     }
 
-    private static void AddText(List<string> lines, string label, JsonElement element, string name)
+    private static void AddText(List<ScreenLine> lines, string label, JsonElement element, string name)
     {
         if (String(element, name) is { } value)
         {
-            lines.Add($"{label}: {value}");
+            lines.Add(new($"{label}: {value}"));
         }
     }
 
@@ -197,27 +201,27 @@ public static class ApprovalPreview
     /// The thread a reply or status change acts on: where it is attached, its first comment, how many
     /// are between, and its last one, each as the write's result cut them.
     /// </summary>
-    private static void AddThread(List<string> lines, JsonElement thread)
+    private static void AddThread(List<ScreenLine> lines, JsonElement thread)
     {
         if (Object(thread, "anchor") is { } anchor)
         {
-            lines.Add($"Thread on: {String(anchor, "filePath")} lines {Int(anchor, "startLine")}–{Int(anchor, "endLine")}");
+            lines.Add(new($"Thread on: {String(anchor, "filePath")} lines {Int(anchor, "startLine")}–{Int(anchor, "endLine")}"));
         }
 
         int count = thread.TryGetProperty("commentCount", out JsonElement value) && value.ValueKind == JsonValueKind.Number ? value.GetInt32() : 0;
         if (Object(thread, "first") is { } first)
         {
-            lines.Add(ThreadComment(first));
+            lines.Add(new(ThreadComment(first)));
         }
 
         if (count > 2)
         {
-            lines.Add(count == 3 ? "… 1 more comment …" : $"… {count - 2} more comments …");
+            lines.Add(new(count == 3 ? "… 1 more comment …" : $"… {count - 2} more comments …"));
         }
 
         if (Object(thread, "last") is { } last)
         {
-            lines.Add(ThreadComment(last));
+            lines.Add(new(ThreadComment(last)));
         }
     }
 
@@ -226,16 +230,16 @@ public static class ApprovalPreview
     private static JsonElement? Object(JsonElement element, string name) =>
         element.TryGetProperty(name, out JsonElement value) && value.ValueKind == JsonValueKind.Object ? value : null;
 
-    private static void AddComment(List<string> lines, JsonElement comment)
+    private static void AddComment(List<ScreenLine> lines, JsonElement comment)
     {
         if (String(comment, "outcome") == "duplicate")
         {
-            lines.Add($"Comment: already posted as comment {Int(comment, "commentId")} in thread {Int(comment, "threadId")} (duplicate), so it is not posted again");
+            lines.Add(new($"Comment: already posted as comment {Int(comment, "commentId")} in thread {Int(comment, "threadId")} (duplicate), so it is not posted again"));
         }
 
         if (comment.TryGetProperty("anchor", out JsonElement anchor) && anchor.ValueKind == JsonValueKind.Object)
         {
-            lines.Add($"On: {String(anchor, "filePath")} lines {Int(anchor, "startLine")}–{Int(anchor, "endLine")} ({String(anchor, "side")} side)");
+            lines.Add(new($"On: {String(anchor, "filePath")} lines {Int(anchor, "startLine")}–{Int(anchor, "endLine")} ({String(anchor, "side")} side)"));
         }
 
         AddList(lines, "Mentions", comment, "mentions", PersonName);
@@ -244,14 +248,14 @@ public static class ApprovalPreview
             foreach (JsonElement attachment in attachments.EnumerateArray())
             {
                 string sha = String(attachment, "sha256") ?? string.Empty;
-                lines.Add($"Attachment: {String(attachment, "name")} ({Int(attachment, "length")} bytes, sha256 {sha[..Math.Min(12, sha.Length)]})");
+                lines.Add(new($"Attachment: {String(attachment, "name")} ({Int(attachment, "length")} bytes, sha256 {sha[..Math.Min(12, sha.Length)]})"));
             }
         }
 
         if (String(comment, "text") is { } text)
         {
-            lines.Add(string.Empty);
-            lines.AddRange(CommentLines(text));
+            lines.Add(new(string.Empty));
+            lines.AddRange(CommentLines(text).Select(line => new ScreenLine(line)));
         }
     }
 
@@ -266,11 +270,11 @@ public static class ApprovalPreview
     private static string? PersonName(JsonElement person) =>
         String(person, "displayName") is { } name ? $"{name} ({String(person, "input")})" : $"{String(person, "input")} (identity {String(person, "id")}, name unknown)";
 
-    private static void AddList(List<string> lines, string label, JsonElement element, string name, Func<JsonElement, string?> item)
+    private static void AddList(List<ScreenLine> lines, string label, JsonElement element, string name, Func<JsonElement, string?> item)
     {
         if (element.TryGetProperty(name, out JsonElement values) && values.ValueKind == JsonValueKind.Array && values.GetArrayLength() > 0)
         {
-            lines.Add($"{label}: {string.Join(", ", values.EnumerateArray().Select(item))}");
+            lines.Add(new($"{label}: {string.Join(", ", values.EnumerateArray().Select(item))}"));
         }
     }
 

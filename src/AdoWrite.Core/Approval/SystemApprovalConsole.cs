@@ -29,16 +29,17 @@ public sealed class SystemApprovalConsole : IApprovalConsole
         Console.Clear();
         foreach (ScreenLine line in lines)
         {
-            int accent = line.Accent is { Length: > 0 } part ? line.Text.IndexOf(part, StringComparison.Ordinal) : -1;
-            if (accent < 0)
+            foreach (ScreenSpan span in line.Spans)
             {
-                Write(line.Text, line.Tone);
+                Write(span.Text, span.Tone);
             }
-            else
+
+            // A removed or added line is a band across the window, so it reads as one block even when it wraps.
+            int width = Math.Max(Console.WindowWidth, 1);
+            if (line.Spans[^1].Tone is ScreenTone.Removed or ScreenTone.Added && line.Text.Length % width is > 0 and int used && used < width - 1)
             {
-                Write(line.Text[..accent], line.Tone);
-                Write(line.Accent!, line.AccentTone);
-                Write(line.Text[(accent + line.Accent!.Length)..], line.Tone);
+                // One column short of the edge, which would start a new row of its own.
+                Write(new string(' ', width - 1 - used), line.Spans[^1].Tone);
             }
 
             Console.WriteLine();
@@ -47,14 +48,20 @@ public sealed class SystemApprovalConsole : IApprovalConsole
 
     private static void Write(string text, ScreenTone tone)
     {
+        if (tone is ScreenTone.Removed or ScreenTone.Added)
+        {
+            Console.BackgroundColor = tone == ScreenTone.Removed ? ConsoleColor.DarkRed : ConsoleColor.DarkGreen;
+        }
+
         if (tone != ScreenTone.Normal)
         {
             Console.ForegroundColor = tone switch
             {
                 ScreenTone.Dim => ConsoleColor.DarkGray,
                 ScreenTone.Warning => ConsoleColor.Yellow,
-                ScreenTone.Posted => ConsoleColor.Green,
+                ScreenTone.Posted or ScreenTone.After => ConsoleColor.Green,
                 ScreenTone.Code => ConsoleColor.Cyan,
+                ScreenTone.Removed or ScreenTone.Added => ConsoleColor.White,
                 _ => ConsoleColor.Red
             };
         }
