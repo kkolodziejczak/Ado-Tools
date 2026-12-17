@@ -29,7 +29,7 @@ public sealed class WriteToolTests
 
     public static TheoryData<string, string[]> SliceCommands => new()
     {
-        { "pr", ["auth", "comment", "config", "create", "requeue", "thread", "vote"] },
+        { "pr", ["abandon", "auth", "comment", "config", "create", "merge", "reactivate", "requeue", "thread", "update", "vote"] },
         { "work-item", ["auth", "comment", "config", "create", "update"] },
     };
 

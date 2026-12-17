@@ -13,7 +13,7 @@ public sealed class ToolHelpProcessTests
         { "AdoRead.Sprints.Cli", ["config", "auth", "privacy", "project", "team", "list", "show"] },
         { "AdoRead.Pipelines.Cli", ["config", "auth", "privacy", "project", "team", "run", "test"] },
         { "AdoWrite.Cli", ["config", "auth", "pr", "work-item", "approval", "batch"] },
-        { "AdoWrite.PullRequests.Cli", ["config", "auth", "create", "comment", "thread", "requeue", "vote", "approval", "batch"] },
+        { "AdoWrite.PullRequests.Cli", ["config", "auth", "create", "update", "merge", "abandon", "reactivate", "comment", "thread", "requeue", "vote", "approval", "batch"] },
         { "AdoWrite.WorkItems.Cli", ["config", "auth", "create", "update", "comment", "approval", "batch"] },
     };
 

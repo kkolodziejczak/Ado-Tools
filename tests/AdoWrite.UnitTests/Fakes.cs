@@ -88,6 +88,18 @@ internal sealed class FakePullRequestCommentClient : IPullRequestCommentClient
 
     public List<IdentityRefWithVote> Reviewers { get; } = [];
 
+    public string? Description { get; set; } = "Retries uploads once.";
+
+    public string TargetRefName { get; set; } = "refs/heads/main";
+
+    public PullRequestAsyncStatus MergeStatus { get; set; } = PullRequestAsyncStatus.Succeeded;
+
+    public string SourceCommitId { get; set; } = Fabricated.SourceCommit;
+
+    public GitPullRequestCompletionOptions? CompletionOptions { get; set; }
+
+    public IdentityRef? AutoCompleteSetBy { get; set; }
+
     public List<GitPullRequestCommentThread> Threads { get; } = [];
 
     public List<GitPullRequestIteration> Iterations { get; } =
@@ -133,9 +145,16 @@ internal sealed class FakePullRequestCommentClient : IPullRequestCommentClient
         {
             PullRequestId = pullRequestId,
             Title = Fabricated.PullRequestTitle,
+            Description = Description,
             Status = Status,
             IsDraft = IsDraft,
             Reviewers = [.. Reviewers],
+            SourceRefName = "refs/heads/feature/retry",
+            TargetRefName = TargetRefName,
+            MergeStatus = MergeStatus,
+            LastMergeSourceCommit = new GitCommitRef { CommitId = SourceCommitId },
+            CompletionOptions = CompletionOptions,
+            AutoCompleteSetBy = AutoCompleteSetBy,
             Repository = new GitRepository
             {
                 Id = Fabricated.RepositoryId,
@@ -635,8 +654,47 @@ internal sealed class FakeWorkItemEditClient : IWorkItemEditClient
     }
 }
 
+/// <summary>Applies each update to the pull request <see cref="FakePullRequestCommentClient"/> returns, as Azure DevOps would.</summary>
+internal sealed class FakePullRequestUpdateClient(FakePullRequestCommentClient pullRequest) : IPullRequestUpdateClient
+{
+    public List<GitPullRequest> Updates { get; } = [];
+
+    public List<Guid> AddedReviewers { get; } = [];
+
+    public Task<GitPullRequest> UpdateAsync(PullRequestLocation location, GitPullRequest update, CancellationToken cancellationToken)
+    {
+        Updates.Add(update);
+        if (update.Status != PullRequestStatus.NotSet)
+        {
+            pullRequest.Status = update.Status;
+        }
+
+        pullRequest.Description = update.Description ?? pullRequest.Description;
+        pullRequest.TargetRefName = update.TargetRefName ?? pullRequest.TargetRefName;
+        pullRequest.IsDraft = update.IsDraft ?? pullRequest.IsDraft;
+        pullRequest.AutoCompleteSetBy = update.AutoCompleteSetBy ?? pullRequest.AutoCompleteSetBy;
+        pullRequest.CompletionOptions = update.CompletionOptions ?? pullRequest.CompletionOptions;
+        return pullRequest.GetPullRequestAsync(location.PullRequestId, cancellationToken);
+    }
+
+    public Task AddReviewerAsync(PullRequestLocation location, Guid reviewerId, CancellationToken cancellationToken)
+    {
+        AddedReviewers.Add(reviewerId);
+        return Task.CompletedTask;
+    }
+}
+
 internal sealed class FakeWriteSession : IAdoWriteSession
 {
+    public FakeWriteSession()
+    {
+        FakeUpdates = new FakePullRequestUpdateClient(FakePullRequests);
+    }
+
+    public FakePullRequestUpdateClient FakeUpdates { get; }
+
+    public IPullRequestUpdateClient PullRequestUpdates => FakeUpdates;
+
     public FakeWorkItemEditClient FakeWorkItemEdits { get; } = new();
 
     public IWorkItemEditClient WorkItemEdits => FakeWorkItemEdits;

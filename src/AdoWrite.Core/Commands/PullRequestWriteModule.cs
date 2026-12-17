@@ -41,6 +41,10 @@ public static class PullRequestWriteModule
             ThreadKinds.PullRequestUnresolve,
             resolve: false);
         Command create = CreateCreateCommand(context);
+        Command update = CreateUpdateCommand(context);
+        Command merge = CreateMergeCommand(context);
+        Command abandon = CreateStatusCommand(context, "abandon", "Abandon an active pull request. An abandoned one is left as it is; 'pr reactivate' opens it again.", LifecycleKinds.PullRequestAbandon);
+        Command reactivate = CreateStatusCommand(context, "reactivate", "Make an abandoned pull request active again. An active one is left as it is.", LifecycleKinds.PullRequestReactivate);
         Command commentUpdate = CreateCommentUpdateCommand(context);
         var comment = new Command("comment", "Comments of a pull request: start a thread, reply in one, or edit a comment you wrote.");
         comment.Subcommands.Add(commentCreate);
@@ -49,6 +53,10 @@ public static class PullRequestWriteModule
         thread.Subcommands.Add(resolve);
         thread.Subcommands.Add(unresolve);
         target.Subcommands.Add(create);
+        target.Subcommands.Add(update);
+        target.Subcommands.Add(merge);
+        target.Subcommands.Add(abandon);
+        target.Subcommands.Add(reactivate);
         target.Subcommands.Add(comment);
         target.Subcommands.Add(thread);
         target.Subcommands.Add(requeue);
@@ -56,6 +64,10 @@ public static class PullRequestWriteModule
         var kinds = new Dictionary<Command, string>
         {
             [create] = CreateKinds.PullRequestCreate,
+            [update] = PullRequestUpdateKinds.PullRequestUpdate,
+            [merge] = LifecycleKinds.PullRequestMerge,
+            [abandon] = LifecycleKinds.PullRequestAbandon,
+            [reactivate] = LifecycleKinds.PullRequestReactivate,
             [commentCreate] = CommentKinds.PullRequestComment,
             [commentUpdate] = CommentEditKinds.PullRequestCommentUpdate,
             [resolve] = ThreadKinds.PullRequestResolve,
@@ -144,6 +156,154 @@ public static class PullRequestWriteModule
             cancellationToken));
         return command;
     }
+
+    private static Command CreateUpdateCommand(WriteCommandContext context)
+    {
+        Argument<string> reference = CreateReferenceArgument();
+        var title = new Option<string?>("--title") { Description = "New title." };
+        var body = new Option<string?>("--body") { Description = "New description in Markdown. Use --body-file for longer text." };
+        var bodyFile = new Option<string?>("--body-file") { Description = "Read the new Markdown description from this UTF-8 file, or from standard input when the path is '-'." };
+        var target = new Option<string?>("--target") { Description = "Merge into this branch instead, for example main once the pull request it built on is merged." };
+        var draft = new Option<string?>("--draft") { Description = "false publishes a draft so people can review it; true makes it a draft again." };
+        var reviewer = new Option<string[]>("--reviewer") { Description = "Add a reviewer by mail address or identity ID. Repeat for several; one who already reviews keeps their vote." };
+        var workItem = new Option<string[]>("--work-item") { Description = "Link a work item by its ID. Repeat for several." };
+        var dryRun = new Option<bool>("--dry-run") { Description = "Show each value before and after, without changing anything." };
+        Option<string?> config = ReadCommandContext.CreateConfigOption();
+        var command = new Command("update", "Change an active pull request: its title, description, target branch or draft state, or add reviewers and work items. Only what differs is sent.");
+        command.Arguments.Add(reference);
+        foreach (Option option in new Option[] { title, body, bodyFile, target, draft, reviewer, workItem, dryRun, config })
+        {
+            command.Options.Add(option);
+        }
+
+        command.SetAction((parseResult, cancellationToken) => context.RunAsync(
+            PullRequestUpdateKinds.PullRequestUpdate,
+            parseResult,
+            config,
+            async token =>
+            {
+                AdoReference pullRequest = ParsePullRequest(parseResult.GetValue(reference));
+                string? description = await ReadDescriptionAsync(parseResult.GetValue(body), parseResult.GetValue(bodyFile), token);
+                string? draftText = Clean(parseResult.GetValue(draft));
+                bool? isDraft = draftText is null ? null
+                    : bool.TryParse(draftText, out bool parsed) ? parsed
+                    : throw WriteException.Rejected("invalidDraft", "--draft must be true or false.");
+                var change = new PullRequestChange(
+                    Clean(parseResult.GetValue(title)),
+                    description?.ReplaceLineEndings("\n"),
+                    Clean(parseResult.GetValue(target)) is { } named ? PullRequestRequest.RefName(named, "--target") : null,
+                    isDraft,
+                    [.. (parseResult.GetValue(reviewer) ?? []).Select(value => value.Trim()).Where(value => value.Length > 0).Distinct(StringComparer.OrdinalIgnoreCase)],
+                    ParseWorkItems(parseResult.GetValue(workItem) ?? []));
+                if (change is { Title: null, Description: null, TargetRefName: null, IsDraft: null, Reviewers.Count: 0, WorkItems.Count: 0 })
+                {
+                    throw WriteException.Rejected("changeRequired", "Say what to change: --title, --body, --body-file, --target, --draft, --reviewer or --work-item.");
+                }
+
+                bool preview = parseResult.GetValue(dryRun);
+                return new WriteTarget<UpdatedPullRequestDocument>(
+                    pullRequest,
+                    new PullRequestQuery(pullRequest.Id),
+                    async (session, configuration, requestToken) => new WriteOutcome<UpdatedPullRequestDocument>(
+                    [
+                        await new PullRequestUpdater(session, configuration.OrganizationUrl).UpdateAsync(pullRequest.Id, change, preview, requestToken)
+                    ]),
+                    preview,
+                    description);
+            },
+            cancellationToken));
+        return command;
+    }
+
+    private static int[] ParseWorkItems(string[] values) =>
+        [.. values
+            .Select(value => int.TryParse(value, System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture, out int id) && id > 0
+                ? id
+                : throw WriteException.Rejected("invalidWorkItemId", "--work-item must be a positive work-item ID."))
+            .Distinct()];
+
+    private static Command CreateMergeCommand(WriteCommandContext context)
+    {
+        Argument<string> reference = CreateReferenceArgument();
+        var strategy = new Option<string?>("--merge-strategy") { Description = "How to merge: " + StrategyNames + ". Defaults to the one auto-complete set, else Azure DevOps' default, a merge commit." };
+        var deleteSource = new Option<bool>("--delete-source-branch") { Description = "Delete the source branch once the pull request is merged." };
+        var auto = new Option<bool>("--auto") { Description = "Set auto-complete instead, so Azure DevOps merges it once every required review and build passes." };
+        var dryRun = new Option<bool>("--dry-run") { Description = "Check that it can be merged now and show the reviews, without merging." };
+        Option<string?> config = ReadCommandContext.CreateConfigOption();
+        var command = new Command(
+            "merge",
+            "Merge (complete) an active pull request whose required reviews and builds passed, or with --auto set it to merge once they pass. A merged one is left as it is.");
+        command.Arguments.Add(reference);
+        foreach (Option option in new Option[] { strategy, deleteSource, auto, dryRun, config })
+        {
+            command.Options.Add(option);
+        }
+
+        command.SetAction((parseResult, cancellationToken) => context.RunAsync(
+            LifecycleKinds.PullRequestMerge,
+            parseResult,
+            config,
+            _ =>
+            {
+                AdoReference pullRequest = ParsePullRequest(parseResult.GetValue(reference));
+                MergeStrategyName? chosen = Clean(parseResult.GetValue(strategy)) is { } name
+                    ? MergeStrategyName.Parse(name) ?? throw WriteException.Rejected("invalidMergeStrategy", "--merge-strategy must be one of " + StrategyNames + ".")
+                    : null;
+                bool preview = parseResult.GetValue(dryRun);
+                var request = new MergeRequest(chosen, parseResult.GetValue(deleteSource), parseResult.GetValue(auto), preview ? null : context.Plan?.SourceCommitId);
+                return Task.FromResult(new WriteTarget<PullRequestLifecycleDocument>(
+                    pullRequest,
+                    new PullRequestQuery(pullRequest.Id),
+                    async (session, configuration, token) => new WriteOutcome<PullRequestLifecycleDocument>(
+                    [
+                        await Lifecycle(session, configuration.OrganizationUrl).MergeAsync(pullRequest.Id, request, preview, token)
+                    ]),
+                    preview));
+            },
+            cancellationToken));
+        return command;
+    }
+
+    private static string StrategyNames => string.Join(", ", MergeStrategyName.All.Select(strategy => strategy.Name));
+
+    private static Command CreateStatusCommand(WriteCommandContext context, string name, string description, string kind)
+    {
+        Argument<string> reference = CreateReferenceArgument();
+        var dryRun = new Option<bool>("--dry-run") { Description = "Show the status it would get, without changing it." };
+        Option<string?> config = ReadCommandContext.CreateConfigOption();
+        var command = new Command(name, description);
+        command.Arguments.Add(reference);
+        command.Options.Add(dryRun);
+        command.Options.Add(config);
+        command.SetAction((parseResult, cancellationToken) => context.RunAsync(
+            kind,
+            parseResult,
+            config,
+            _ =>
+            {
+                AdoReference pullRequest = ParsePullRequest(parseResult.GetValue(reference));
+                bool preview = parseResult.GetValue(dryRun);
+                return Task.FromResult(new WriteTarget<PullRequestLifecycleDocument>(
+                    pullRequest,
+                    new PullRequestQuery(pullRequest.Id),
+                    async (session, configuration, token) =>
+                    {
+                        PullRequestLifecycle lifecycle = Lifecycle(session, configuration.OrganizationUrl);
+                        return new WriteOutcome<PullRequestLifecycleDocument>(
+                        [
+                            kind == LifecycleKinds.PullRequestAbandon
+                                ? await lifecycle.AbandonAsync(pullRequest.Id, preview, token)
+                                : await lifecycle.ReactivateAsync(pullRequest.Id, preview, token)
+                        ]);
+                    },
+                    preview));
+            },
+            cancellationToken));
+        return command;
+    }
+
+    private static PullRequestLifecycle Lifecycle(IAdoWriteSession session, Uri organizationUrl) =>
+        new(session.PullRequests, session.Reviews, session.PullRequestUpdates, session.People, organizationUrl);
 
     /// <summary>At most one of the two gives the description, which Azure DevOps keeps up to 4,000 characters.</summary>
     private static async Task<string?> ReadDescriptionAsync(string? body, string? bodyFile, CancellationToken cancellationToken)
@@ -467,5 +627,7 @@ public static class PullRequestWriteModule
 internal sealed record RequeueQuery(int Id, IReadOnlyList<Guid> Evaluations);
 
 internal sealed record VoteQuery(int Id, string Vote);
+
+internal sealed record PullRequestQuery(int Id);
 
 internal sealed record CreateQuery(string? Project, string Repository, string SourceRefName, string? TargetRefName);

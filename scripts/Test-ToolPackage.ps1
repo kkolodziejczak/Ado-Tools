@@ -60,7 +60,7 @@ $toolContracts = @{
     }
     'ado-write-pr' = @{
         Command = 'ado-write-pr'
-        Commands = @('config', 'auth', 'create', 'comment', 'thread', 'requeue', 'vote', 'approval', 'batch')
+        Commands = @('config', 'auth', 'create', 'update', 'merge', 'abandon', 'reactivate', 'comment', 'thread', 'requeue', 'vote', 'approval', 'batch')
         Foreign = @('work-item', 'comment', 'create', '1')
         InvalidTarget = @('comment', 'create', '42', '--thread', '0', '--body', 'Question', '--agent', 'Smoke Agent')
         InvalidTargetCode = 'threadRequired'

@@ -26,7 +26,7 @@ public static class ApprovalPreview
                 lines.Add(new(title));
             }
 
-            if (String(result, "sourceRefName") is not null)
+            if (String(result, "sourceRefName") is not null && String(result, "repository") is not null)
             {
                 lines.Add(new($"Title: {String(result, "title")}"));
                 lines.Add(new($"Repository: {String(result, "project")}/{String(result, "repository")}  {Branch(String(result, "sourceRefName"))} → {Branch(String(result, "targetRefName"))}"));
@@ -52,10 +52,16 @@ public static class ApprovalPreview
             if (String(result, "previousState") is not null)
             {
                 lines.Add(new($"{String(result, "type")} {Int(result, "workItemId")}: {String(result, "title")}"));
-                AddChanges(lines, result);
             }
 
-            if (String(result, "previousStatus") is { } previousStatus)
+            AddChanges(lines, result);
+            if (String(result, "sourceCommitId") is not null || (String(result, "previousStatus") is not null && Int(result, "threadId") is null))
+            {
+                AddLifecycle(lines, result);
+                continue;
+            }
+
+            if (String(result, "previousStatus") is { } previousStatus && Int(result, "threadId") is not null)
             {
                 lines.Add(Change("Thread status", previousStatus, String(result, "status")));
             }
@@ -110,9 +116,36 @@ public static class ApprovalPreview
         foreach (JsonElement change in changes.EnumerateArray())
         {
             string field = String(change, "field") ?? string.Empty;
-            lines.Add(String(change, "before") is null && field == "Pull request"
+            if (field == "Description")
+            {
+                TextDiff diff = TextDiff.Of((String(change, "before") ?? string.Empty).ReplaceLineEndings("\n"), String(change, "after") ?? string.Empty);
+                lines.Add(new(diff.Size("Description")));
+                lines.AddRange(diff.Lines().Select(line => line.Indented("  ")));
+                continue;
+            }
+
+            lines.Add(String(change, "before") is null && field is "Pull request" or "Reviewer" or "Work item"
                 ? new([new($"{field}: "), new(String(change, "after") ?? string.Empty, ScreenTone.After)])
                 : Change(field, String(change, "before"), String(change, "after")));
+        }
+    }
+
+    /// <summary>A merge, abandon or reactivation: the status change, the branches, and for a merge how it merges and the reviews.</summary>
+    private static void AddLifecycle(List<ScreenLine> lines, JsonElement result)
+    {
+        lines.Add(Change("Status", String(result, "previousStatus"), String(result, "status")));
+        lines.Add(new($"Branches: {Branch(String(result, "sourceRefName"))} → {Branch(String(result, "targetRefName"))}"));
+        if (String(result, "sourceCommitId") is { } commit && result.TryGetProperty("autoComplete", out _))
+        {
+            lines.Add(new($"Merges commit: {commit[..Math.Min(12, commit.Length)]}"));
+            lines.Add(new($"Merge strategy: {String(result, "mergeStrategy") ?? "Azure DevOps' default (merge commit)"}"));
+            lines.Add(new($"Delete source branch: {(Bool(result, "deleteSourceBranch") ? "yes" : "no")}"));
+            if (Bool(result, "autoComplete"))
+            {
+                lines.Add(new("Auto-complete: Azure DevOps merges it once every required review and build passes", ScreenTone.Warning));
+            }
+
+            AddList(lines, "Reviews", result, "reviewers", reviewer => $"{String(reviewer, "name")} {String(reviewer, "vote")}{(Bool(reviewer, "isRequired") ? " (required)" : string.Empty)}");
         }
     }
 

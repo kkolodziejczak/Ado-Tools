@@ -774,6 +774,24 @@ public sealed class ApprovalPromptTests : IDisposable
     }
 
     [Fact]
+    public async Task Merge_ShowsTheStatusBranchesStrategyAndReviewsThenMerges()
+    {
+        _session.FakePullRequests.Reviewers.Add(new IdentityRefWithVote { Id = Fabricated.Reviewer.Id.ToString(), DisplayName = Fabricated.Reviewer.DisplayName, Vote = 10, IsRequired = true });
+        string id = await Save("pr", "merge", "42", "--merge-strategy", "squash", "--delete-source-branch");
+        var console = new ScriptedConsole(Post);
+
+        await Prompt(console, id);
+
+        string read = console.Screens[1];
+        Assert.Contains("PR 42 · merge", read);
+        Assert.Contains($"  Pull request: {Fabricated.PullRequestTitle}\n  Status: active → completed\n  Branches: feature/retry → main\n", read);
+        Assert.Contains("  Merge strategy: squash\n  Delete source branch: yes\n", read);
+        Assert.Contains($"  Reviews: {Fabricated.Reviewer.DisplayName} approve (required)", read);
+        Assert.Equal(PullRequestStatus.Completed, Assert.Single(_session.FakeUpdates.Updates).Status);
+        Assert.Contains("Done: merged · ", console.LastScreen);
+    }
+
+    [Fact]
     public async Task CommentResolved_IsPostedAndResolvedWithOneEnter()
     {
         _session.FakePullRequests.KeepsCreated = true;

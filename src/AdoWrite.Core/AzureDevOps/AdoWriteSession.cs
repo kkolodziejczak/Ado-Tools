@@ -21,6 +21,8 @@ public interface IAdoWriteSession : IAsyncDisposable
     IPullRequestCreateClient PullRequestCreation { get; }
 
     IWorkItemEditClient WorkItemEdits { get; }
+
+    IPullRequestUpdateClient PullRequestUpdates { get; }
 }
 
 public interface IAdoWriteSessionFactory
@@ -81,7 +83,10 @@ internal sealed class AdoWriteSession : IAdoWriteSession
         Reviews = new SdkPullRequestReviewClient(_policyClient, _gitClient);
         PullRequestCreation = new SdkPullRequestCreateClient(_gitClient);
         WorkItemEdits = new SdkWorkItemEditClient(_workItemClient);
+        PullRequestUpdates = new SdkPullRequestUpdateClient(_gitClient);
     }
+
+    public IPullRequestUpdateClient PullRequestUpdates { get; }
 
     public IPullRequestCreateClient PullRequestCreation { get; }
 

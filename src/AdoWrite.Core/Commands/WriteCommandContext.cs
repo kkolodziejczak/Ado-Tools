@@ -342,6 +342,8 @@ internal sealed class WriteCommandContext(
         CommentEditKinds.PullRequestCommentUpdate => "Code (Read & write)",
         CommentKinds.PullRequestComment or CommentKinds.PullRequestReply => "Code (Read & write), plus Identity (Read) to mention people by mail address",
         ReviewKinds.PullRequestRequeue or ReviewKinds.PullRequestVote => "Code (Read & write)",
+        LifecycleKinds.PullRequestMerge or LifecycleKinds.PullRequestAbandon or LifecycleKinds.PullRequestReactivate => "Code (Read & write)",
+        PullRequestUpdateKinds.PullRequestUpdate => "Code (Read & write), plus Identity (Read) to add reviewers by mail address and Work Items (Read & write) to link work items",
         CreateKinds.PullRequestCreate => "Code (Read & write), plus Identity (Read) to add reviewers by mail address",
         ThreadKinds.PullRequestResolve or ThreadKinds.PullRequestUnresolve => "Code (Read & write), plus Identity (Read) to mention people by mail address",
         WorkItemKinds.WorkItemCreate => "Work Items (Read & write), plus Identity (Read) to assign people by mail address and Code (Read) to link pull requests",
