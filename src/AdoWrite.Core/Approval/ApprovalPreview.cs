@@ -49,10 +49,10 @@ public static class ApprovalPreview
                 lines.Add(Change("Vote", previousVote, String(result, "vote")));
             }
 
-            if (String(result, "previousState") is { } previousState)
+            if (String(result, "previousState") is not null)
             {
                 lines.Add(new($"{String(result, "type")} {Int(result, "workItemId")}: {String(result, "title")}"));
-                lines.Add(Change("State", previousState, String(result, "state"), String(result, "reason") is { } reason ? $" (reason: {reason})" : string.Empty));
+                AddChanges(lines, result);
             }
 
             if (String(result, "previousStatus") is { } previousStatus)
@@ -97,6 +97,23 @@ public static class ApprovalPreview
         }
 
         return lines.Count > 0 ? lines : [new("(no change)")];
+    }
+
+    /// <summary>Each value a work-item update changes, old in red and new in green; a link it adds has no old value.</summary>
+    private static void AddChanges(List<ScreenLine> lines, JsonElement result)
+    {
+        if (!result.TryGetProperty("changes", out JsonElement changes) || changes.ValueKind != JsonValueKind.Array)
+        {
+            return;
+        }
+
+        foreach (JsonElement change in changes.EnumerateArray())
+        {
+            string field = String(change, "field") ?? string.Empty;
+            lines.Add(String(change, "before") is null && field == "Pull request"
+                ? new([new($"{field}: "), new(String(change, "after") ?? string.Empty, ScreenTone.After)])
+                : Change(field, String(change, "before"), String(change, "after")));
+        }
     }
 
     /// <summary>A value the write changes: <c>label: before → after</c>, the value now in red and the new one in green.</summary>

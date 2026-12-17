@@ -49,17 +49,28 @@ public static class WorkItemWriteModule
     {
         Argument<string> reference = CreateReferenceArgument();
         var state = new Option<string?>("--state") { Description = "The state to move the work item to, such as Active or Closed. 'ado-read work-item type list --full' shows each type's states." };
-        var reason = new Option<string?>("--reason") { Description = "Reason for the move. Defaults to the reason the process gives it." };
-        var dryRun = new Option<bool>("--dry-run") { Description = "Let Azure DevOps check the move against its rules and show the current and new state, without changing anything." };
+        var reason = new Option<string?>("--reason") { Description = "Reason for the move to --state. Defaults to the reason the process gives it." };
+        var title = new Option<string?>("--title") { Description = "New title." };
+        var assignee = new Option<string?>("--assignee") { Description = "Assign it: 'me' for the token owner, a mail address, or 'none' to unassign it." };
+        var area = new Option<string?>("--area") { Description = @"Move it to this area path, for example 'Payments\Checkout'." };
+        var sprint = new Option<string?>("--sprint") { Description = @"Move it to this sprint, by name or path, for example 'Sprint 12'." };
+        var tag = new Option<string[]>("--tag") { Description = "Add a tag. Repeat for several." };
+        var removeTag = new Option<string[]>("--remove-tag") { Description = "Take a tag off. Repeat for several." };
+        var parent = new Option<string?>("--parent") { Description = "Make it a child of this work item, by ID or URL, in place of its current parent." };
+        var pullRequest = new Option<string[]>("--pr") { Description = "Link a pull request by ID or URL. Repeat for several; one already linked is left alone." };
+        var field = new Option<string[]>("--field") { Description = "Set another field: <reference-name>=<value>, for example Microsoft.VSTS.Common.Priority=2. Repeat for several." };
+        var dryRun = new Option<bool>("--dry-run") { Description = "Let Azure DevOps check the change against its rules and show each value before and after, without changing anything." };
         Option<string?> config = ReadCommandContext.CreateConfigOption();
         var command = new Command(
             "update",
-            "Move a work item to another state. An item already in that state is left alone, and one changed by someone else meanwhile is not overwritten.");
+            "Change a work item: move it to another state, retitle, assign or unassign it, change its area, sprint, tags, parent or fields, or link pull requests. "
+                + "Only what differs is sent, and an item someone changed meanwhile is not overwritten.");
         command.Arguments.Add(reference);
-        command.Options.Add(state);
-        command.Options.Add(reason);
-        command.Options.Add(dryRun);
-        command.Options.Add(config);
+        foreach (Option option in new Option[] { state, reason, title, assignee, area, sprint, tag, removeTag, parent, pullRequest, field, dryRun, config })
+        {
+            command.Options.Add(option);
+        }
+
         command.SetAction((parseResult, cancellationToken) => context.RunAsync(
             WorkItemKinds.WorkItemUpdate,
             parseResult,
@@ -67,9 +78,38 @@ public static class WorkItemWriteModule
             _ =>
             {
                 AdoReference workItem = ParseReference(parseResult.GetValue(reference));
-                string stateName = Clean(parseResult.GetValue(state))
-                    ?? throw WriteException.Rejected("stateRequired", "--state must name the state to move the work item to.");
+                string? stateName = Clean(parseResult.GetValue(state));
                 string? reasonText = Clean(parseResult.GetValue(reason));
+                if (reasonText is not null && stateName is null)
+                {
+                    throw WriteException.Rejected("stateRequired", "--reason is the reason for a move, so it needs --state.");
+                }
+
+                string? titleText = Clean(parseResult.GetValue(title));
+                if (titleText is { Length: > WorkItemRequest.MaxTitleLength })
+                {
+                    throw WriteException.Rejected("titleTooLong", $"The title has {titleText.Length} characters; Azure DevOps keeps {WorkItemRequest.MaxTitleLength}.");
+                }
+
+                AdoReference? parentReference = Clean(parseResult.GetValue(parent)) is { } parentText ? ParseWorkItem(parentText, "--parent") : null;
+                AdoReference[] pullRequestReferences = [.. (parseResult.GetValue(pullRequest) ?? []).Select(ParsePullRequest)];
+                var change = new WorkItemChange(
+                    stateName,
+                    reasonText,
+                    titleText,
+                    Clean(parseResult.GetValue(assignee)),
+                    Clean(parseResult.GetValue(area)),
+                    Clean(parseResult.GetValue(sprint)),
+                    ReadTags(parseResult.GetValue(tag) ?? []),
+                    ReadTags(parseResult.GetValue(removeTag) ?? []),
+                    parentReference?.Id,
+                    [.. pullRequestReferences.Select(pr => pr.Id).Distinct()],
+                    WorkItemFieldValues.Parse(parseResult.GetValue(field) ?? []));
+                if (change is { State: null, Title: null, Assignee: null, Area: null, Sprint: null, AddTags.Count: 0, RemoveTags.Count: 0, Parent: null, PullRequests.Count: 0, Fields.Count: 0 })
+                {
+                    throw WriteException.Rejected("changeRequired", "Say what to change: --state, --title, --assignee, --area, --sprint, --tag, --remove-tag, --parent, --pr or --field.");
+                }
+
                 bool preview = parseResult.GetValue(dryRun);
                 int? approvedRevision = preview ? null : context.Plan?.Revision;
                 return Task.FromResult(new WriteTarget<UpdatedWorkItemDocument>(
@@ -78,10 +118,11 @@ public static class WorkItemWriteModule
                     async (session, configuration, token) =>
                         new WriteOutcome<UpdatedWorkItemDocument>(
                         [
-                            await new WorkItemStateChanger(session.WorkItemEdits, session.People, configuration.OrganizationUrl)
-                                .ChangeAsync(workItem.Id, stateName, reasonText, approvedRevision, preview, token)
+                            await new WorkItemUpdater(session.WorkItemEdits, session.People, session.PullRequests, configuration.OrganizationUrl)
+                                .UpdateAsync(workItem.Id, change, approvedRevision, preview, token)
                         ]),
-                    preview));
+                    preview,
+                    Links: [.. pullRequestReferences, .. parentReference is null ? Array.Empty<AdoReference>() : [parentReference]]));
             },
             cancellationToken));
         return command;
@@ -284,5 +325,5 @@ internal sealed record WorkItemCreateQuery(string? Project, string Type, string 
 
 internal sealed record WorkItemUpdateQuery(
     int Id,
-    string State,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? State,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Reason);

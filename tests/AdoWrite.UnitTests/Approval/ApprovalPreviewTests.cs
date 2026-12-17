@@ -10,7 +10,7 @@ public sealed class ApprovalPreviewTests
     public void AStateChange_ShowsTheStateNowAsBeforeAndTheNewStateAsAfter()
     {
         ScreenLine state = Line(
-            """{"results":[{"type":"Bug","workItemId":7,"title":"Drops files","previousState":"In Review","state":"Ready for Testing"}]}""",
+            """{"results":[{"type":"Bug","workItemId":7,"title":"Drops files","previousState":"In Review","state":"Ready for Testing","changes":[{"field":"State","before":"In Review","after":"Ready for Testing"}]}]}""",
             "State:");
 
         Assert.Equal("State: In Review → Ready for Testing", state.Text);

@@ -275,7 +275,7 @@ public static class ApprovalScreen
             CommentEditKinds.PullRequestCommentUpdate => $"PR {target} · edit comment {request.Option("--comment")} in thread {request.Option("--thread")}",
             CommentEditKinds.WorkItemCommentUpdate => $"Work item {target} · edit comment {request.Option("--comment")}",
             WorkItemKinds.WorkItemCreate => $"New work item · {request.Option("--type")}",
-            WorkItemKinds.WorkItemUpdate => $"Work item {target} · state {request.Option("--state")}",
+            WorkItemKinds.WorkItemUpdate => $"Work item {target} · update" + (request.Option("--state") is { } state ? $", state {state}" : string.Empty),
             _ => request.Kind
         };
     }

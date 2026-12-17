@@ -176,7 +176,8 @@ public sealed class ApprovalPromptTests : IDisposable
 
         Assert.Equal([TimeSpan.FromSeconds(1), TimeSpan.FromSeconds(1)], console.Waits.Select(wait => wait.Duration));
         Assert.All(console.Waits, wait => Assert.Contains("Read it first: the code to post it shows in", wait.Screen));
-        Assert.All(console.Waits, wait => Assert.DoesNotContain("47", wait.Screen));
+        Assert.All(console.Waits, wait => Assert.DoesNotContain("type 47", wait.Screen));
+        Assert.All(console.Waits, wait => Assert.DoesNotContain("Code: ", wait.Screen));
         Assert.Equal(0, console.Waits[^1].ReadsBefore);
         Assert.True(console.Reads[0].DiscardedAfterLastDraw);
         Assert.Single(_session.FakePullRequests.CreatedThreads);
@@ -396,9 +397,9 @@ public sealed class ApprovalPromptTests : IDisposable
         await Prompt(console, id);
 
         string read = console.Screens[1];
-        Assert.Contains("Work item 7 · state Closed", read);
+        Assert.Contains("Work item 7 · update, state Closed", read);
         Assert.Contains("Bug 7: Login fails", read);
-        Assert.Contains("State: New → Closed (reason: Fixed)", read);
+        Assert.Contains("State: New → Closed\n  Reason: (none) → Fixed", read);
         var sent = _session.FakeWorkItemEdits.Updates.Single(update => !update.ValidateOnly);
         Assert.Equal(3, sent.Patch.Single(operation => operation.Path == "/rev").Value);
         Assert.Contains("Done: updated · ", console.LastScreen);

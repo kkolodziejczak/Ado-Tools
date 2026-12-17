@@ -147,8 +147,71 @@ public sealed class WorkItemUpdateToolTests
         Assert.Equal("workItemNotFound", Envelope().GetProperty("errors")[0].GetProperty("code").GetString());
     }
 
+    [Fact]
+    public async Task Update_MovesAndUnassignsInOneRevision()
+    {
+        Edits.Items[Fabricated.WorkItemId].Fields["System.AssignedTo"] = new IdentityRef { DisplayName = Fabricated.Author.DisplayName, UniqueName = "author@example.com" };
+
+        int exitCode = await Run("work-item", "update", "7", "--state", "Active", "--assignee", "none");
+
+        Assert.Equal(ExitCodes.Success, exitCode);
+        Assert.Equal(
+            [(Operation.Test, "/rev", (object)3), (Operation.Add, "/fields/System.State", "Active"), (Operation.Add, "/fields/System.AssignedTo", "")],
+            Edits.Updates.Single().Patch.Select(operation => (operation.Operation, operation.Path, operation.Value)));
+        Assert.Equal(
+            [("State", "New", "Active"), ("Assigned to", Fabricated.Author.DisplayName, "(nobody)")],
+            Result().GetProperty("changes").EnumerateArray().Select(change => (change.GetProperty("field").GetString(), change.GetProperty("before").GetString(), change.GetProperty("after").GetString())));
+    }
+
+    [Fact]
+    public async Task Update_AddsAndRemovesTagsAndSetsTheTitle()
+    {
+        Edits.Items[Fabricated.WorkItemId].Fields["System.Tags"] = "payments; needs-refinement";
+
+        await Run("work-item", "update", "7", "--tag", "ready", "--remove-tag", "Needs-Refinement", "--title", "Login fails on retry");
+
+        JsonPatchDocument patch = Edits.Updates.Single().Patch;
+        Assert.Equal("payments; ready", patch.Single(operation => operation.Path == "/fields/System.Tags").Value);
+        Assert.Equal("Login fails on retry", patch.Single(operation => operation.Path == "/fields/System.Title").Value);
+        Assert.DoesNotContain(patch, operation => operation.Path == "/fields/System.State");
+    }
+
+    [Fact]
+    public async Task Update_ReplacesTheParentAndLinksAPullRequestOnce()
+    {
+        Edits.Items[12] = FakeWorkItemEditClient.Item(12, ("System.Title", "Story"));
+        Edits.Items[Fabricated.WorkItemId].Relations =
+        [
+            new() { Rel = "System.LinkTypes.Hierarchy-Reverse", Url = "https://dev.azure.com/fabricated/_apis/wit/workItems/11" }
+        ];
+
+        await Run("work-item", "update", "7", "--parent", "12", "--pr", "42", "--pr", "42");
+
+        Assert.Equal(
+            [(Operation.Test, "/rev"), (Operation.Remove, "/relations/0"), (Operation.Add, "/relations/-"), (Operation.Add, "/relations/-")],
+            Edits.Updates.Single().Patch.Select(operation => (operation.Operation, operation.Path)));
+        Assert.Equal(
+            ["Parent: work item 11 → work item 12", "Pull request:  → PR 42 linked"],
+            Result().GetProperty("changes").EnumerateArray().Select(change => $"{change.GetProperty("field").GetString()}: {change.GetProperty("before").GetString()} → {change.GetProperty("after").GetString()}"));
+    }
+
+    [Fact]
+    public async Task Update_SendsNothingWhenTheItemAlreadyLooksAsAsked()
+    {
+        Edits.Items[Fabricated.WorkItemId].Fields["System.Tags"] = "ready";
+
+        int exitCode = await Run("work-item", "update", "7", "--state", "New", "--tag", "Ready", "--title", "Login fails", "--assignee", "none");
+
+        Assert.Equal(ExitCodes.Success, exitCode);
+        Assert.Empty(Edits.Updates);
+        Assert.Equal("unchanged", Result().GetProperty("outcome").GetString());
+        Assert.Empty(Result().GetProperty("changes").EnumerateArray());
+    }
+
     [Theory]
-    [InlineData("stateRequired", "7")]
+    [InlineData("changeRequired", "7")]
+    [InlineData("stateRequired", "7", "--reason", "Duplicate")]
+    [InlineData("invalidTag", "7", "--remove-tag", "a;b")]
     [InlineData("invalidWorkItemId", "x", "--state", "Active")]
     public async Task Update_RejectsIncompleteInputBeforeCallingAzureDevOps(string code, params string[] args)
     {

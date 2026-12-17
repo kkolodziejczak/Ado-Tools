@@ -75,7 +75,7 @@ internal sealed class WorkItemCreator(
             return Existing(existing, request, type.Name, bodyField, key, author);
         }
 
-        IReadOnlyList<FieldValue> fields = await ConvertFieldsAsync(request, typeFields, author, cancellationToken);
+        IReadOnlyList<FieldValue> fields = await ConvertFieldsAsync(request.Project, request.Type, request.Fields, typeFields, author, cancellationToken);
         string? iteration = request.Sprint is null ? null : await ResolveSprintAsync(request.Project, request.Sprint, cancellationToken);
         (MentionDocument Person, string Account)? assignee = request.Assignee is null
             ? null
@@ -187,30 +187,33 @@ internal sealed class WorkItemCreator(
             Notice: "A work item of yours with the same type, title and key already exists, so none was created. It was left as it is; "
                 + "pass a new --key to create another.");
 
-    private async Task<IReadOnlyList<FieldValue>> ConvertFieldsAsync(
-        WorkItemRequest request,
+    /// <summary>The <c>--field</c> values in the type each field has, checked against the project's and the type's fields.</summary>
+    internal async Task<IReadOnlyList<FieldValue>> ConvertFieldsAsync(
+        string project,
+        string type,
+        IReadOnlyList<KeyValuePair<string, string>> fields,
         HashSet<string> typeFields,
         Person author,
         CancellationToken cancellationToken)
     {
-        if (request.Fields.Count == 0)
+        if (fields.Count == 0)
         {
             return [];
         }
 
-        Dictionary<string, WorkItemField2> definitions = (await AzureDevOpsCall.RunAsync(() => client.GetFieldsAsync(request.Project, cancellationToken), cancellationToken))
+        Dictionary<string, WorkItemField2> definitions = (await AzureDevOpsCall.RunAsync(() => client.GetFieldsAsync(project, cancellationToken), cancellationToken))
             .Where(definition => definition.ReferenceName is not null)
             .ToDictionary(definition => definition.ReferenceName, StringComparer.OrdinalIgnoreCase);
-        var values = new List<FieldValue>(request.Fields.Count);
-        foreach ((string name, string value) in request.Fields)
+        var values = new List<FieldValue>(fields.Count);
+        foreach ((string name, string value) in fields)
         {
             WorkItemField2 definition = definitions.TryGetValue(name, out WorkItemField2? known)
                 ? known
-                : throw WriteException.Rejected("fieldNotFound", $"Project {request.Project} has no field '{name}'. Name fields by reference name, such as Microsoft.VSTS.Common.Priority.");
+                : throw WriteException.Rejected("fieldNotFound", $"Project {project} has no field '{name}'. Name fields by reference name, such as Microsoft.VSTS.Common.Priority.");
             string field = definition.ReferenceName;
             if (!typeFields.Contains(field))
             {
-                throw WriteException.Rejected("fieldNotOnType", $"Type {request.Type} has no field {field}. 'ado-read work-item type list --full' shows each type's fields.");
+                throw WriteException.Rejected("fieldNotOnType", $"Type {type} has no field {field}. 'ado-read work-item type list --full' shows each type's fields.");
             }
 
             if (definition.ReadOnly)
@@ -236,7 +239,7 @@ internal sealed class WorkItemCreator(
     /// <c>me</c> is the token owner; anything else is a mail address that must match exactly one active
     /// person. Identity fields take the account name, so an identity ID, which has none to send, is refused.
     /// </summary>
-    private async Task<(MentionDocument Person, string Account)> ResolvePersonAsync(string input, string role, Person author, CancellationToken cancellationToken)
+    internal async Task<(MentionDocument Person, string Account)> ResolvePersonAsync(string input, string role, Person author, CancellationToken cancellationToken)
     {
         if (string.Equals(input, "me", StringComparison.OrdinalIgnoreCase))
         {
@@ -258,7 +261,7 @@ internal sealed class WorkItemCreator(
     /// A path (<c>Payments\Sprint 12</c>, with or without the project) or the name of one sprint. A name
     /// two sprints share is refused, as is one no sprint has.
     /// </summary>
-    private async Task<string> ResolveSprintAsync(string project, string sprint, CancellationToken cancellationToken)
+    internal async Task<string> ResolveSprintAsync(string project, string sprint, CancellationToken cancellationToken)
     {
         IReadOnlyList<string> paths = await AzureDevOpsCall.RunAsync(() => client.GetIterationPathsAsync(project, cancellationToken), cancellationToken);
         string wanted = sprint.Trim('\\');
@@ -273,7 +276,7 @@ internal sealed class WorkItemCreator(
         };
     }
 
-    private async Task<Uri> ParentUrlAsync(int parentId, CancellationToken cancellationToken)
+    internal async Task<Uri> ParentUrlAsync(int parentId, CancellationToken cancellationToken)
     {
         WorkItem parent = await AzureDevOpsCall.RunAsync(
             () => client.GetWorkItemAsync(parentId, cancellationToken),
@@ -285,7 +288,7 @@ internal sealed class WorkItemCreator(
     }
 
     /// <summary>The artifact link Azure DevOps uses for a pull request: project, repository and ID.</summary>
-    private async Task<IReadOnlyList<string>> PullRequestLinksAsync(IReadOnlyList<int> ids, CancellationToken cancellationToken)
+    internal async Task<IReadOnlyList<string>> PullRequestLinksAsync(IReadOnlyList<int> ids, CancellationToken cancellationToken)
     {
         var links = new List<string>(ids.Count);
         foreach (int id in ids)
@@ -366,7 +369,7 @@ internal sealed class WorkItemCreator(
     }
 
     /// <summary>Saves a rich-text field as Markdown, as work-item comments are, instead of HTML.</summary>
-    private static void Markdown(JsonPatchDocument patch, string field) =>
+    internal static void Markdown(JsonPatchDocument patch, string field) =>
         patch.Add(new JsonPatchOperation { Operation = Operation.Add, Path = $"/multilineFieldsFormat/{field}", Value = "Markdown" });
 
     private static void Relation(JsonPatchDocument patch, WorkItemRelation relation) =>
