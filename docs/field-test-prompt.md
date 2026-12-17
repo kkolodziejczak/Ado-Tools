@@ -129,6 +129,11 @@ Run each command with `--compact`. For every scenario, record the exit code, the
 | R18 | My team's pull requests | `ado-read pr list --team "<project>\<team>"` | Only pull requests a member of the team opened, from every project; a team that doesn't exist gives `teamNotFound` |
 | R19 | Pipelines | `ado-read pipeline list --project "<project>"` | The pipelines and their folders match the Pipelines page |
 | R20 | Runs of one pipeline | `ado-read pipeline run list --pipeline "<a pipeline>" --branch main --top 5 --project "<project>"` | The newest five runs on main, with status, result and reason as the portal shows them |
+| R21 | Everything I'm in | `ado-read pr list --involving me` | Your own pull requests with `role: "author"` and the ones you review with `role: "reviewer"`, each once; compare with the portal's Mine tab |
+| R22 | My teams' pull requests | `ado-read pr list --team mine` | The pull requests of every team you belong to, without naming one; compare with R18 |
+| R23 | Mentions | `ado-read pr list --mentioned me --status all` | Only pull requests where a comment @-mentions you |
+| R24 | Environments | `ado-read pipeline environment list --project "<project>"`, then `ado-read pipeline environment show <name> --top 5 --project "<project>"` | The environments match Pipelines → Environments; each newest deployment names the run, stage, result and branch the portal shows |
+| R25 | Waiting for my approval | `ado-read pipeline stage list --approver me --project "<project>"` | The stages the portal shows as waiting for your approval, with run and stage; one assigned to a group you are in shows up too (to confirm) |
 
 ### Write tools: dry runs only
 

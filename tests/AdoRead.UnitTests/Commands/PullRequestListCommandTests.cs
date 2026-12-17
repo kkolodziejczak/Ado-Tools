@@ -53,6 +53,69 @@ public sealed class PullRequestListCommandTests
     }
 
     [Fact]
+    public async Task List_TeamMineListsThePullRequestsOfEveryTeamYouBelongTo()
+    {
+        var source = new FakeListSource();
+        source.MyTeams.AddRange([("Payments", "Payments Team"), ("Billing", "Billing Team")]);
+        source.TeamMembers[("Payments", "Payments Team")] = [Ana.Id];
+        source.TeamMembers[("Billing", "Billing Team")] = [Me.Id];
+        source.Add(Payments, Pr(Payments, 10, creator: Ana));
+        source.Add(Billing, Pr(Billing, 20, creator: Me));
+        source.Add(Billing, Pr(Billing, 21, creator: Bob));
+
+        (int exitCode, JsonElement root) = await RunAsync(source, "pr", "list", "--team", "mine");
+
+        Assert.Equal(ExitCodes.Success, exitCode);
+        Assert.Equal([20, 10], Ids(root));
+        Assert.Equal("mine", root.GetProperty("query").GetProperty("team").GetString());
+    }
+
+    [Fact]
+    public async Task List_TeamMineSaysSoWhenYouBelongToNoTeam()
+    {
+        (int exitCode, JsonElement root) = await RunAsync(new FakeListSource(), "pr", "list", "--team", "mine");
+
+        Assert.NotEqual(ExitCodes.Success, exitCode);
+        Assert.Equal("teamNotFound", root.GetProperty("errors")[0].GetProperty("code").GetString());
+    }
+
+    [Fact]
+    public async Task List_InvolvingMeListsWhatYouCreatedAndWhatYouReviewWithYourRole()
+    {
+        var source = new FakeListSource();
+        source.Add(Payments, Pr(Payments, 10, created: Day(1), creator: Me));
+        source.Add(Payments, Pr(Payments, 11, created: Day(2), creator: Ana, reviewers: [(Me, 0)]));
+        source.Add(Billing, Pr(Billing, 20, created: Day(3), creator: Me, reviewers: [(Me, 10)]));
+        source.Add(Billing, Pr(Billing, 21, created: Day(4), creator: Bob));
+
+        (int exitCode, JsonElement root) = await RunAsync(source, "pr", "list", "--involving", "me");
+
+        Assert.Equal(ExitCodes.Success, exitCode);
+        Assert.Equal([20, 11, 10], Ids(root));
+        Assert.Equal(["author", "reviewer", "author"], root.GetProperty("results").EnumerateArray().Select(entry => entry.GetProperty("role").GetString()));
+        Assert.Contains(source.Criteria, criteria => criteria.CreatorId == Owner);
+        Assert.Contains(source.Criteria, criteria => criteria.ReviewerId == Owner);
+        Assert.Equal("me", root.GetProperty("query").GetProperty("involving").GetString());
+    }
+
+    [Fact]
+    public async Task List_MentionedMeKeepsThePullRequestsWhoseCommentsMentionYou()
+    {
+        var source = new FakeListSource();
+        source.Add(Payments, Pr(Payments, 10, created: Day(1)));
+        source.Add(Payments, Pr(Payments, 11, created: Day(2)));
+        source.Add(Payments, Pr(Payments, 12, created: Day(3)));
+        source.Mentioning[11] = Owner;
+        source.Mentioning[12] = Ana.Id;
+
+        (int exitCode, JsonElement root) = await RunAsync(source, "pr", "list", "--mentioned", "me");
+
+        Assert.Equal(ExitCodes.Success, exitCode);
+        Assert.Equal([11], Ids(root));
+        Assert.Equal("me", root.GetProperty("query").GetProperty("mentioned").GetString());
+    }
+
+    [Fact]
     public async Task List_TeamThatDoesNotExist_SaysSo()
     {
         var source = new FakeListSource();
@@ -110,7 +173,10 @@ public sealed class PullRequestListCommandTests
     [Theory]
     [InlineData("--team", "T", "--author", "me")]
     [InlineData("--ready", "--full")]
-    public async Task List_RefusesTeamWithAuthorAndReadyWithFull(params string[] options)
+    [InlineData("--involving", "me", "--author", "me")]
+    [InlineData("--involving", "me", "--reviewer", "me")]
+    [InlineData("--involving", "me", "--team", "mine")]
+    public async Task List_RefusesOptionsThatSayTheSameTwice(params string[] options)
     {
         (int exitCode, JsonElement root) = await RunAsync(new FakeListSource(), ["pr", "list", .. options]);
 
@@ -190,6 +256,7 @@ public sealed class PullRequestListCommandTests
     [InlineData("--vote", "maybe", "invalidVote")]
     [InlineData("--top", "0", "invalidTop")]
     [InlineData("--top", "201", "invalidTop")]
+    [InlineData("--mentioned", "ana@example.com", "invalidMentioned")]
     public async Task List_RejectsInvalidOptionsBeforeCallingAzureDevOps(string option, string value, string code)
     {
         var source = new FakeListSource();
@@ -520,6 +587,18 @@ public sealed class PullRequestListCommandTests
     {
         /// <summary>Team members by (project, team); any other team doesn't exist.</summary>
         public Dictionary<(string Project, string Team), Guid[]> TeamMembers { get; } = [];
+
+        /// <summary>The teams the token owner belongs to.</summary>
+        public List<(string Project, string Team)> MyTeams { get; } = [];
+
+        /// <summary>The person a comment of the pull request mentions, by pull-request ID.</summary>
+        public Dictionary<int, Guid> Mentioning { get; } = [];
+
+        public Task<IReadOnlyList<(string Project, string Team)>> GetMyTeamsAsync(CancellationToken cancellationToken) =>
+            Task.FromResult<IReadOnlyList<(string Project, string Team)>>(MyTeams);
+
+        public Task<bool> MentionsAsync(PullRequestDocument pullRequest, Guid person, CancellationToken cancellationToken) =>
+            Task.FromResult(Mentioning.TryGetValue(pullRequest.Id, out Guid mentioned) && mentioned == person);
 
         /// <summary>A pull request whose blocking build failed.</summary>
         public int? FailingCheckId { get; init; }

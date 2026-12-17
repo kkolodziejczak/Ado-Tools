@@ -44,7 +44,7 @@ internal static class AdoReadExceptionTranslator
     }
 
     /// <summary>Like <see cref="Describe(Exception)"/>, and a refused token also names the <paramref name="scopes"/> the command needs.</summary>
-    private static (string Code, string Message, bool Transient) Describe(Exception exception, string scopes)
+    internal static (string Code, string Message, bool Transient) Describe(Exception exception, string scopes)
     {
         (string code, string message, bool transient) = Describe(exception);
         return (code, TokenScopeHint.AppendTo(code, message, scopes), transient);

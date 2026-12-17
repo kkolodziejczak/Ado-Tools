@@ -30,11 +30,20 @@ public sealed record PullRequestFilter(
         ["reject"] = -10
     };
 
-    /// <summary>With <c>--team</c>: the team as given, <c>Team</c> or <c>Project\Team</c>.</summary>
+    /// <summary>With <c>--team</c>: the team as given, <c>Team</c> or <c>Project\Team</c>, or <see cref="MyTeams"/>.</summary>
     public string? Team { get; init; }
+
+    /// <summary>The <c>--team</c> value that stands for every team the token owner belongs to.</summary>
+    public const string MyTeams = "mine";
 
     /// <summary>The team's members by identity ID, read before the scan; only their pull requests match.</summary>
     public IReadOnlySet<Guid>? Members { get; init; }
+
+    /// <summary>With <c>--involving</c>: the person who created or reviews the pull request, as <see cref="Author"/> takes them.</summary>
+    public string? Involving { get; init; }
+
+    /// <summary>With <c>--mentioned me</c>: only pull requests whose comments mention the token owner.</summary>
+    public bool MentionsMe { get; init; }
 
     public bool UsesMe => IsMe(Author) || IsMe(Reviewer);
 
@@ -94,6 +103,10 @@ public sealed record PullRequestListEntry(
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public bool? ReadyToMerge { get; init; }
 
+    /// <summary>With <c>--involving</c>: <c>author</c> when the person created it, else <c>reviewer</c>.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? Role { get; init; }
+
     internal static bool IsReady(PullRequestListEntry entry, IReadOnlyList<PullRequestCheckDocument> checks) =>
         entry.Status == "active"
         && !entry.IsDraft
@@ -118,6 +131,12 @@ public sealed record PullRequestListQuery(
 
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
     public bool Ready { get; init; }
+
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? Involving { get; init; }
+
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? Mentioned { get; init; }
 }
 
 /// <summary>
@@ -144,6 +163,9 @@ public sealed class PullRequestListReader(
     /// <summary>How many of the newest matches <c>--ready</c> reads the checks of, to find the ready ones among them.</summary>
     public const int ReadyCandidates = 200;
 
+    /// <summary>How many of the newest matches <c>--mentioned me</c> reads the comments of, to find the mentions among them.</summary>
+    public const int MentionCandidates = 200;
+
     public async Task<SearchEnvelope<PullRequestListEntry>> ListAsync(
         PullRequestFilter filter,
         int top,
@@ -156,7 +178,7 @@ public sealed class PullRequestListReader(
         Found found = await FindAsync(filter, ready ? Math.Max(top, ReadyCandidates) : top, cancellationToken);
         activity |= ready;
         PullRequestListEntry[] entries = found.Documents
-            .Select(document => ToEntry(PullRequestPrivacy.Apply(document, privacy)))
+            .Select(document => ToEntry(PullRequestPrivacy.Apply(document, privacy)) with { Role = found.Roles?.GetValueOrDefault(document.Id) })
             .ToArray();
         if (!activity)
         {
@@ -266,7 +288,81 @@ public sealed class PullRequestListReader(
             PullRequestPrivacy.Categories);
     }
 
+    /// <summary>
+    /// The newest <paramref name="top"/> matches. Azure DevOps filters a creator or a reviewer, not either,
+    /// so <c>--involving</c> scans once as each and merges the two. Mentions are in the comments, which no
+    /// list carries, so <c>--mentioned me</c> reads the comments of the newest other matches.
+    /// </summary>
     private async Task<Found> FindAsync(PullRequestFilter filter, int top, CancellationToken cancellationToken)
+    {
+        int scanned = filter.MentionsMe ? Math.Max(top, MentionCandidates) : top;
+        Found found = filter.Involving is { } person
+            ? Merge(
+                await ScanAllAsync(filter with { Involving = null, Author = person }, scanned, cancellationToken),
+                await ScanAllAsync(filter with { Involving = null, Reviewer = person }, scanned, cancellationToken),
+                scanned)
+            : await ScanAllAsync(filter, scanned, cancellationToken);
+        return filter.MentionsMe ? await KeepMentionsOfMeAsync(found, top, cancellationToken) : found;
+    }
+
+    private static Found Merge(Found asAuthor, Found asReviewer, int top)
+    {
+        var roles = new Dictionary<int, string>();
+        PullRequestDocument[] documents = asAuthor.Documents.Select(document => (document, role: "author"))
+            .Concat(asReviewer.Documents.Select(document => (document, role: "reviewer")))
+            .Where(entry => roles.TryAdd(entry.document.Id, entry.role))
+            .Select(entry => entry.document)
+            .OrderByDescending(document => document.CreatedAtUtc)
+            .ThenByDescending(document => document.Id)
+            .Take(top)
+            .ToArray();
+        return new Found(documents, [.. asAuthor.Errors.Concat(asReviewer.Errors).Distinct()]) { Roles = roles };
+    }
+
+    private async Task<Found> KeepMentionsOfMeAsync(Found found, int top, CancellationToken cancellationToken)
+    {
+        Guid me;
+        try
+        {
+            me = await tokenOwnerId(cancellationToken);
+        }
+        catch (PullRequestSourceException exception)
+        {
+            return Found.Failed(new SearchError("azureDevOps", null, exception.Code, exception.Message, exception.Transient));
+        }
+
+        var mentioned = new bool[found.Documents.Count];
+        var errors = new SearchError?[found.Documents.Count];
+        await Parallel.ForAsync(
+            0,
+            found.Documents.Count,
+            new ParallelOptions { MaxDegreeOfParallelism = maxParallelProjects },
+            async (index, _) =>
+            {
+                PullRequestDocument document = found.Documents[index];
+                try
+                {
+                    cancellationToken.ThrowIfCancellationRequested();
+                    mentioned[index] = await source.MentionsAsync(document, me, cancellationToken);
+                }
+                catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+                {
+                    errors[index] = new SearchError("azureDevOps", document.Project.Name, "timeout", $"Pull request {document.Id}: the request timeout ran out before its comments were read.", true);
+                }
+                catch (PullRequestSourceException exception)
+                {
+                    errors[index] = new SearchError("azureDevOps", document.Project.Name, exception.Code, $"Pull request {document.Id}: its comments could not be read. {exception.Message}", exception.Transient);
+                }
+            });
+        // A pull request whose comments could not be read is not known to mention you, so it is left out; its error says so.
+        return found with
+        {
+            Documents = [.. found.Documents.Where((_, index) => mentioned[index]).Take(top)],
+            Errors = [.. found.Errors, .. errors.OfType<SearchError>()]
+        };
+    }
+
+    private async Task<Found> ScanAllAsync(PullRequestFilter filter, int top, CancellationToken cancellationToken)
     {
         IReadOnlyList<AdoProject> projects;
         Guid? owner = null;
@@ -380,6 +476,11 @@ public sealed class PullRequestListReader(
     /// </summary>
     private async Task<IReadOnlySet<Guid>> MembersAsync(PullRequestFilter filter, string team, CancellationToken cancellationToken)
     {
+        if (string.Equals(team, PullRequestFilter.MyTeams, StringComparison.OrdinalIgnoreCase))
+        {
+            return await MembersOfMyTeamsAsync(cancellationToken);
+        }
+
         int split = team.IndexOf('\\', StringComparison.Ordinal);
         string? project = split > 0 ? team[..split] : filter.Project ?? defaultProject;
         string name = split > 0 ? team[(split + 1)..] : team;
@@ -402,6 +503,33 @@ public sealed class PullRequestListReader(
         }
     }
 
+    /// <summary>The members of every team the token owner belongs to, in any project, so no team needs naming.</summary>
+    private async Task<IReadOnlySet<Guid>> MembersOfMyTeamsAsync(CancellationToken cancellationToken)
+    {
+        try
+        {
+            ITeamClient client = (teams ?? throw new NotSupportedException("No team client."))();
+            IReadOnlyList<(string Project, string Team)> mine = await client.GetMyTeamsAsync(cancellationToken);
+            if (mine.Count == 0)
+            {
+                throw new TeamNotFoundException("You belong to no team. 'team list --all' shows a project's teams; name one with --team.");
+            }
+
+            var members = new HashSet<Guid>();
+            foreach ((string project, string team) in mine)
+            {
+                members.UnionWith(await client.GetMemberIdsAsync(project, team, cancellationToken));
+            }
+
+            return members;
+        }
+        catch (Exception exception) when (AdoReadExceptionTranslator.IsServiceFailure(exception))
+        {
+            (string code, string message, bool transient) = AdoReadExceptionTranslator.Describe(exception);
+            throw new PullRequestSourceException(code, message, transient);
+        }
+    }
+
     private sealed class TeamNotFoundException(string message) : Exception(message);
 
     private PullRequestListQuery Echo(PullRequestFilter filter, int top, bool full) =>
@@ -416,7 +544,9 @@ public sealed class PullRequestListReader(
             top,
             full)
         {
-            Team = filter.Team
+            Team = filter.Team,
+            Involving = Person(filter.Involving),
+            Mentioned = filter.MentionsMe ? "me" : null
         };
 
     private string? Person(string? who) => PullRequestFilter.IsMe(who) ? who : privacy.Person(who);
@@ -451,6 +581,9 @@ public sealed class PullRequestListReader(
 
     private sealed record Found(IReadOnlyList<PullRequestDocument> Documents, IReadOnlyList<SearchError> Errors)
     {
+        /// <summary>With <c>--involving</c>: <c>author</c> or <c>reviewer</c> by pull-request ID.</summary>
+        public IReadOnlyDictionary<int, string>? Roles { get; init; }
+
         public static Found Failed(SearchError error) => new([], [error]);
     }
 }

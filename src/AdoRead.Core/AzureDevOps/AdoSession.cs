@@ -79,6 +79,7 @@ internal sealed class AdoSession : IAdoSession
     private readonly TestManagementHttpClient _testManagementClient;
     private readonly TestResultsHttpClient _testResultsClient;
     private readonly PolicyHttpClient _policyClient;
+    private readonly PipelineRestClient _pipelineRestClient;
 
     public AdoSession(VssConnection connection, Uri organizationUrl, string pat)
     {
@@ -93,6 +94,7 @@ internal sealed class AdoSession : IAdoSession
         _testManagementClient = connection.GetClient<TestManagementHttpClient>();
         _testResultsClient = connection.GetClient<TestResultsHttpClient>();
         _policyClient = connection.GetClient<PolicyHttpClient>();
+        _pipelineRestClient = connection.GetClient<PipelineRestClient>();
         _wikiRestClient = new WikiRestClient(organizationUrl, pat);
         var sdkWorkItemClient = new SdkWorkItemTrackingClient(_workItemClient);
         Projects = new ProjectCatalog(new SdkProjectClient(_projectClient));
@@ -103,7 +105,7 @@ internal sealed class AdoSession : IAdoSession
         Wikis = new WikiSource(new SdkWikiClient(new WikiPageSdk(_wikiClient)), _wikiRestClient, _wikiRestClient, new WikiGitClient(_gitClient));
         Pipelines = new PipelineSource(new SdkPipelineClient(_buildClient, _testManagementClient, _testResultsClient));
         Repositories = new SdkRepositoryCatalog(_gitClient);
-        PipelineCatalog = new SdkPipelineCatalog(_buildClient, organizationUrl);
+        PipelineCatalog = new SdkPipelineCatalog(_buildClient, _pipelineRestClient, organizationUrl);
     }
 
     public IPipelineCatalog PipelineCatalog { get; }
@@ -156,6 +158,7 @@ internal sealed class AdoSession : IAdoSession
         _testManagementClient.Dispose();
         _testResultsClient.Dispose();
         _policyClient.Dispose();
+        _pipelineRestClient.Dispose();
         _wikiRestClient.Dispose();
         _connection.Dispose();
         return ValueTask.CompletedTask;

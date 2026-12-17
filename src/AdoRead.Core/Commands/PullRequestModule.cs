@@ -99,7 +99,15 @@ public static class PullRequestModule
         };
         var teamOption = new Option<string?>("--team")
         {
-            Description = "Only pull requests a member of this team created, from every project: the team's name in --project or the configured project, or <project>\\<team>."
+            Description = "Only pull requests a member of this team created, from every project: the team's name in --project or the configured project, <project>\\<team>, or 'mine' for every team you belong to."
+        };
+        var involvingOption = new Option<string?>("--involving")
+        {
+            Description = "Only pull requests this person created or reviews: 'me' for the token owner, or a unique or display name. Each entry says the person's role."
+        };
+        var mentionedOption = new Option<string?>("--mentioned")
+        {
+            Description = "'me': only pull requests whose comments mention you. Reads the comments of the newest 200 other matches."
         };
         var readyOption = new Option<bool>("--ready")
         {
@@ -113,13 +121,13 @@ public static class PullRequestModule
         var command = new Command(
             "list",
             $"List pull requests by author, reviewer, vote, status or repository, newest first. Read one with '{names.Invocation("show")}'.");
-        foreach (Option option in new Option[] { configOption, projectOption, repositoryOption, authorOption, reviewerOption, voteOption, teamOption, statusOption, topOption, fullOption, activityOption, readyOption })
+        foreach (Option option in new Option[] { configOption, projectOption, repositoryOption, authorOption, reviewerOption, involvingOption, mentionedOption, voteOption, teamOption, statusOption, topOption, fullOption, activityOption, readyOption })
         {
             command.Options.Add(option);
         }
 
         privacyOptions.AddTo(command);
-        Option<string?>[] filterOptions = [projectOption, repositoryOption, authorOption, reviewerOption, voteOption, teamOption];
+        Option<string?>[] filterOptions = [projectOption, repositoryOption, authorOption, reviewerOption, involvingOption, mentionedOption, voteOption, teamOption];
         command.SetAction(async (parseResult, cancellationToken) =>
         {
             bool compact = parseResult.GetValue(services.CompactOption);
@@ -135,11 +143,16 @@ public static class PullRequestModule
             bool activity = parseResult.GetValue(activityOption);
             bool ready = parseResult.GetValue(readyOption);
             string? team = Clean(parseResult.GetValue(teamOption));
+            string? involving = Clean(parseResult.GetValue(involvingOption));
+            string? mentioned = Clean(parseResult.GetValue(mentionedOption));
             (string Code, string Message)? invalid =
                 blank is not null ? ("emptyFilter", $"{blank.Name} needs a value.")
                 : full && activity ? ("conflictingOptions", "--activity adds to the short entries; --full already returns every thread.")
                 : full && ready ? ("conflictingOptions", "--ready filters the short entries by their checks; leave out --full.")
                 : team is not null && Clean(parseResult.GetValue(authorOption)) is not null ? ("conflictingOptions", "--team already says whose pull requests to list; leave out --author.")
+                : involving is not null && (team is not null || reviewer is not null || Clean(parseResult.GetValue(authorOption)) is not null)
+                    ? ("conflictingOptions", "--involving already says whose pull requests to list; leave out --author, --reviewer and --team.")
+                : mentioned is not null && !PullRequestFilter.IsMe(mentioned) ? ("invalidMentioned", "--mentioned takes only 'me': a comment names people by identity ID, and only yours is known without a lookup.")
                 : top is < 1 or > MaxTop ? ("invalidTop", $"--top must be between 1 and {MaxTop}.")
                 : !PullRequestFilter.Statuses.Contains(status) ? ("invalidStatus", $"--status must be one of {string.Join(", ", PullRequestFilter.Statuses)}.")
                 : vote is not null && !PullRequestFilter.Votes.ContainsKey(vote) ? ("invalidVote", $"--vote must be one of {string.Join(", ", PullRequestFilter.Votes.Keys)}.")
@@ -158,7 +171,9 @@ public static class PullRequestModule
                 vote,
                 status)
             {
-                Team = team
+                Team = team,
+                Involving = involving,
+                MentionsMe = mentioned is not null
             };
             return full
                 ? await context.RunAsync(

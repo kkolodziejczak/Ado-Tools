@@ -140,7 +140,7 @@ Only when the user asks for it.
 
 ### Find pull requests
 
-1. Waiting for my review: `ado-read pr list --reviewer me --vote none --compact`. Mine: `ado-read pr list --author me --compact`; only the ones that can be merged now: add `--ready` (each entry has `readyToMerge`). My team's: `ado-read pr list --team <team> --project <name> --compact`, or `--team <project>\<team>`.
+1. Waiting for my review: `ado-read pr list --reviewer me --vote none --compact`. Mine: `ado-read pr list --author me --compact`; only the ones that can be merged now: add `--ready` (each entry has `readyToMerge`). Everything you created or review in one call: `ado-read pr list --involving me --compact` (each entry has `role`: `author` or `reviewer`). Your teams': `ado-read pr list --team mine --compact`; one team: `--team <project>\<team>`. Where someone mentioned you: `ado-read pr list --mentioned me --compact`.
 2. Entries are short; read one with `ado-read pr show <id>`. `partial` with `scanLimitReached` means the list is incomplete: narrow it with `--project` or `--repository`.
 
 ### Merge a pull request, or move one to another target
@@ -158,7 +158,8 @@ Only when the user asks for it.
 1. Find the pipeline: `ado-read pipeline list --project <name> --compact`.
 2. Start it: `ado-write pipeline run create <pipeline> --branch main --parameter <name>=<value> --project <name>`. `--dry-run` lets Azure DevOps check the parameters; `pipelineRefused` carries its reason.
 3. Watch it: `ado-read pipeline run list --pipeline <pipeline> --branch main --project <name> --compact`, then `ado-read pipeline run show <run> --compact` for a failure.
-4. A stage that waits for approval, such as a deployment to test: `ado-write pipeline stage approve <run> --stage "<stage name>" --body "<why>" --project <name>` (`reject` to stop it). `stageNotFound` lists the run's stages; `noApprovalPending` means the stage waits for nothing.
+4. What waits for the user's approval: `ado-read pipeline stage list --approver me --project <name> --compact` (each has `runId` and `stage`). What is deployed where: `ado-read pipeline environment list --project <name> --compact`, one environment's history with `pipeline environment show <name>`.
+5. A stage that waits for approval, such as a deployment to test: `ado-write pipeline stage approve <run> --stage "<stage name>" --body "<why>" --project <name>` (`reject` to stop it). `stageNotFound` lists the run's stages; `noApprovalPending` means the stage waits for nothing.
 
 ### Edit a comment you posted
 

@@ -37,7 +37,7 @@ Withheld fields come back as `null` or empty. `privacy show` shows what is allow
 | Command | Returns |
 | --- | --- |
 | `show <id-or-url>` | The pull request and its review threads |
-| `list [--author me\|<name> \| --team <team>] [--reviewer me\|<name> [--vote <vote>]] [--status] [--repository] [--project] [--top] [--full \| --activity \| --ready]` | Pull requests newest first: short entries, with `--activity` also their checks and thread activity, or with `--full` the `show` document of each |
+| `list [--author me\|<name> \| --team <team>\|mine \| --involving me\|<name>] [--reviewer me\|<name> [--vote <vote>]] [--mentioned me] [--status] [--repository] [--project] [--top] [--full \| --activity \| --ready]` | Pull requests newest first: short entries, with `--activity` also their checks and thread activity, or with `--full` the `show` document of each |
 | `project list`, `team list`, `repository list [--project <name>]` | The projects, teams and Git repositories you can access |
 | `config`, `auth`, `privacy` | Settings, the stored token, and the content policy |
 

@@ -10,12 +10,12 @@ Every tool's package ID is also its command, so `dotnet tool install --global ad
 
 | Package ID and command | Commands |
 | --- | --- |
-| `ado-read` | `config`, `auth`, `privacy`, `project list`, `team list`, `repository list`, `pr show <id-or-url>`, `pr list`, `work-item show <id-or-url>`, `work-item list`, `work-item type list`, `wiki list`, `wiki page list\|show\|search`, `sprint list\|show`, `pipeline list`, `pipeline run list --pr <id-or-url>\|--pipeline <name>`, `pipeline run show <id-or-url>`, `pipeline test list --run <id-or-url>` |
+| `ado-read` | `config`, `auth`, `privacy`, `project list`, `team list`, `repository list`, `pr show <id-or-url>`, `pr list`, `work-item show <id-or-url>`, `work-item list`, `work-item type list`, `wiki list`, `wiki page list\|show\|search`, `sprint list\|show`, `pipeline list`, `pipeline run list --pr <id-or-url>\|--pipeline <name>`, `pipeline run show <id-or-url>`, `pipeline test list --run <id-or-url>`, `pipeline environment list\|show`, `pipeline stage list --approver me` |
 | `ado-read-pr` | `show <id-or-url>`, `list [filters]`, `config`, `auth`, `privacy`, `project list`, `team list`, `repository list` |
 | `ado-read-work-item` | `show <id-or-url> [--download-images]`, `list [filters \| --wiql]`, `type list`, `config`, `auth`, `privacy`, `project list`, `team list`, `repository list` |
 | `ado-read-wiki` | `list`, `page list\|show\|search`, `config`, `auth`, `privacy`, `project list`, `team list`, `repository list` |
 | `ado-read-sprint` | `list`, `show`, `config`, `auth`, `privacy`, `project list`, `team list`, `repository list` |
-| `ado-read-pipeline` | `list`, `run list --pr <id-or-url>\|--pipeline <name>`, `run show <id-or-url>`, `test list --run <id-or-url>`, `config`, `auth`, `privacy`, `project list`, `team list`, `repository list` |
+| `ado-read-pipeline` | `list`, `run list --pr <id-or-url>\|--pipeline <name>`, `run show <id-or-url>`, `test list --run <id-or-url>`, `environment list\|show`, `stage list --approver me`, `config`, `auth`, `privacy`, `project list`, `team list`, `repository list` |
 
 The write tools are separate packages, so installing a read tool never gives an agent the ability to post. They share `config`, `auth` and the token with the read tools; they have no `privacy`, `project list`, `team list` or `repository list` commands because they return no Azure DevOps content. By default, every write waits until you approve it in its own approval window (`approval open <id>`); see [Approving writes](writing.md#approving-writes).
 
@@ -165,8 +165,11 @@ ado-read work-item list [--project <name>] [--tag <tag>]... [--assignee me|none|
 ado-read work-item list --wiql <query> [--top <1..200>] [--full] [--config <path>] [--compact]
 ado-read work-item type list [--project <name-or-id>] [--full] [--config <path>] [--compact]
 ado-read pr show <id-or-url> [--config <path>] [--compact]
-ado-read pr list [--author me|<name>] [--reviewer me|<name> [--vote <vote>]] [--status active|completed|abandoned|all] [--repository <name-or-id>] [--project <name-or-id>] [--top <1..200>] [--full | --activity] [--config <path>] [--compact]
+ado-read pr list [--author me|<name> | --team <team>|mine | --involving me|<name>] [--reviewer me|<name> [--vote <vote>]] [--mentioned me] [--status active|completed|abandoned|all] [--repository <name-or-id>] [--project <name-or-id>] [--top <1..200>] [--full | --activity] [--config <path>] [--compact]
 ado-read pipeline run list --pr <id-or-url> [--project <name>] [--repository <name>] [--log-lines <1..500>] [--config <path>] [--compact]
+ado-read pipeline environment list [--project <name>] [--config <path>] [--compact]
+ado-read pipeline environment show <id-or-name> [--top <1..200>] [--project <name>] [--config <path>] [--compact]
+ado-read pipeline stage list --approver me [--project <name>] [--config <path>] [--compact]
 ado-read pipeline run show <id-or-url> [--project <name-or-id>] [--log-lines <1..500>] [--step <name>] [--config <path>] [--compact]
 ado-read pipeline test list --run <id-or-url> [--project <name-or-id>] [--outcome failed|all] [--top <1..1000>] [--test-run <id> [--skip <non-negative-int>]] [--config <path>] [--compact]
 ado-read project list [--config <path>] [--compact]

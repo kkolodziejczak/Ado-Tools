@@ -22,7 +22,7 @@ public static class PipelineModule
 
     public static CommandModule Definition { get; } = new(
         "pipeline",
-        "List pipelines and their runs, and explain why pipelines failed: failed steps, failed tests, messages and log tails.",
+        "List pipelines, their runs, deployment environments and the stages that wait for your approval, and explain why pipelines failed: failed steps, failed tests, messages and log tails.",
         Configure);
 
     public static IReadOnlyDictionary<Command, string> Configure(
@@ -40,8 +40,19 @@ public static class PipelineModule
             Subcommands = { pullRequest, run }
         });
         target.Subcommands.Add(new Command("test", "Test results of a pipeline run.") { Subcommands = { tests } });
+        Command environmentList = PipelineDeploymentCommands.CreateEnvironmentListCommand(names, services);
+        Command environmentShow = PipelineDeploymentCommands.CreateEnvironmentShowCommand(names, services);
+        Command stageList = PipelineDeploymentCommands.CreateStageListCommand(names, services);
+        target.Subcommands.Add(new Command("environment", "Deployment environments, such as dev and test, and what was deployed to them.")
+        {
+            Subcommands = { environmentList, environmentShow }
+        });
+        target.Subcommands.Add(new Command("stage", "Stages of pipeline runs that wait for your approval.") { Subcommands = { stageList } });
         return new Dictionary<Command, string>
         {
+            [environmentList] = PipelineDeploymentCommands.EnvironmentListKind,
+            [environmentShow] = PipelineDeploymentCommands.EnvironmentKind,
+            [stageList] = PipelineDeploymentCommands.StageListKind,
             [list] = PipelineListKind,
             [pullRequest] = PipelineKinds.PullRequest,
             [run] = PipelineKinds.Run,

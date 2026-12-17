@@ -48,7 +48,7 @@ $toolContracts = @{
     }
     'ado-read-pipeline' = @{
         Command = 'ado-read-pipeline'
-        Commands = @('config', 'auth', 'privacy', 'project', 'team', 'repository', 'list', 'run', 'test')
+        Commands = @('config', 'auth', 'privacy', 'project', 'team', 'repository', 'list', 'run', 'test', 'environment', 'stage')
         Foreign = @('wiki', 'list')
     }
     'ado-write' = @{

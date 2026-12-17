@@ -15,6 +15,10 @@ public interface ITeamClient
     /// <summary>The identity IDs of the team's members; only <c>pr list --team</c> needs them.</summary>
     Task<IReadOnlyList<Guid>> GetMemberIdsAsync(string project, string team, CancellationToken cancellationToken) =>
         throw new NotSupportedException("This team client lists no members.");
+
+    /// <summary>Every team the caller belongs to, in every project, in one call; only <c>pr list --team mine</c> needs them.</summary>
+    Task<IReadOnlyList<(string Project, string Team)>> GetMyTeamsAsync(CancellationToken cancellationToken) =>
+        throw new NotSupportedException("This team client lists no teams of the caller.");
 }
 
 public sealed class SdkTeamClient(TeamHttpClient client) : ITeamClient
@@ -48,5 +52,11 @@ public sealed class SdkTeamClient(TeamHttpClient client) : ITeamClient
             userState: null,
             cancellationToken);
         return [.. members.Select(member => Guid.TryParse(member.Identity?.Id, out Guid id) ? id : Guid.Empty).Where(id => id != Guid.Empty)];
+    }
+
+    public async Task<IReadOnlyList<(string Project, string Team)>> GetMyTeamsAsync(CancellationToken cancellationToken)
+    {
+        List<WebApiTeam> teams = await client.GetAllTeamsAsync(mine: true, top: null, skip: null, expandIdentity: null, userState: null, cancellationToken);
+        return [.. teams.Select(team => (team.ProjectName, team.Name)).Order()];
     }
 }
