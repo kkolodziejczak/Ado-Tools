@@ -30,6 +30,12 @@ public sealed record PullRequestFilter(
         ["reject"] = -10
     };
 
+    /// <summary>With <c>--team</c>: the team as given, <c>Team</c> or <c>Project\Team</c>.</summary>
+    public string? Team { get; init; }
+
+    /// <summary>The team's members by identity ID, read before the scan; only their pull requests match.</summary>
+    public IReadOnlySet<Guid>? Members { get; init; }
+
     public bool UsesMe => IsMe(Author) || IsMe(Reviewer);
 
     /// <summary>What Azure DevOps can filter itself: the status, and <c>me</c> by identity ID.</summary>
@@ -39,6 +45,7 @@ public sealed record PullRequestFilter(
     /// <summary>Everything, checked again here, because names, repository and vote are not filtered by Azure DevOps.</summary>
     public bool Matches(PullRequestCandidate candidate, Guid? tokenOwnerId) =>
         IsRepository(candidate.Document.Repository)
+        && (Members is null || (candidate.Creator.Id is { } creator && Members.Contains(creator)))
         && (Author is null || IsPerson(candidate.Creator, Author, tokenOwnerId))
         && (Reviewer is null || candidate.Reviewers.Any(reviewer =>
             IsPerson(reviewer.Reviewer, Reviewer, tokenOwnerId) && (Vote is null || reviewer.Vote == Votes[Vote])));
@@ -78,7 +85,21 @@ public sealed record PullRequestListEntry(
     IReadOnlyList<PullRequestReviewerDocument> Reviewers,
     Uri? Browser,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] IReadOnlyList<PullRequestCheckDocument>? Checks = null,
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] IReadOnlyList<PullRequestThreadActivityDocument>? Threads = null);
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] IReadOnlyList<PullRequestThreadActivityDocument>? Threads = null)
+{
+    /// <summary>
+    /// With <c>--activity</c> or <c>--ready</c>: true when Azure DevOps would merge it now: active, not a
+    /// draft, merging cleanly, and every blocking check, such as required reviewers or a build, passed.
+    /// </summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public bool? ReadyToMerge { get; init; }
+
+    internal static bool IsReady(PullRequestListEntry entry, IReadOnlyList<PullRequestCheckDocument> checks) =>
+        entry.Status == "active"
+        && !entry.IsDraft
+        && entry.MergeStatus == "succeeded"
+        && checks.Where(check => check.IsBlocking).All(check => check.Status is "approved" or "notApplicable");
+}
 
 /// <summary>The request as the output echoes it; a named author or reviewer is aliased when people are withheld.</summary>
 public sealed record PullRequestListQuery(
@@ -90,7 +111,14 @@ public sealed record PullRequestListQuery(
     string? Vote,
     string Status,
     int Top,
-    bool Full);
+    bool Full)
+{
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? Team { get; init; }
+
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    public bool Ready { get; init; }
+}
 
 /// <summary>
 /// Lists pull requests across every accessible project, or one. Each project is read page by page,
@@ -104,7 +132,9 @@ public sealed class PullRequestListReader(
     Uri organizationUrl,
     int maxParallelProjects,
     TimeProvider timeProvider,
-    EffectivePrivacy privacy)
+    EffectivePrivacy privacy,
+    Func<ITeamClient>? teams = null,
+    string? defaultProject = null)
 {
     public const string ListKind = "pullRequestList";
     public const string FullKind = "pullRequestSearch";
@@ -115,10 +145,12 @@ public sealed class PullRequestListReader(
         PullRequestFilter filter,
         int top,
         bool activity,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        bool ready = false)
     {
-        PullRequestListQuery query = Echo(filter, top, full: false);
+        PullRequestListQuery query = Echo(filter, top, full: false) with { Ready = ready };
         Found found = await FindAsync(filter, top, cancellationToken);
+        activity |= ready;
         PullRequestListEntry[] entries = found.Documents
             .Select(document => ToEntry(PullRequestPrivacy.Apply(document, privacy)))
             .ToArray();
@@ -143,7 +175,7 @@ public sealed class PullRequestListReader(
                 {
                     cancellationToken.ThrowIfCancellationRequested();
                     PullRequestActivityDocument read = await source.GetActivityAsync(document, cancellationToken);
-                    entries[index] = entries[index] with { Checks = read.Checks, Threads = read.Threads };
+                    entries[index] = entries[index] with { Checks = read.Checks, Threads = read.Threads, ReadyToMerge = PullRequestListEntry.IsReady(entries[index], read.Checks) };
                 }
                 catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
                 {
@@ -164,7 +196,9 @@ public sealed class PullRequestListReader(
                         exception.Transient);
                 }
             });
-        return Envelope(ListKind, "1.0", query, entries, [.. found.Errors, .. activityErrors.OfType<SearchError>()], [PrivacyCategory.People]);
+        // A pull request whose checks could not be read is not known to be ready, so --ready leaves it out; its error says so.
+        PullRequestListEntry[] shown = ready ? [.. entries.Where(entry => entry.ReadyToMerge == true)] : entries;
+        return Envelope(ListKind, "1.0", query, shown, [.. found.Errors, .. activityErrors.OfType<SearchError>()], [PrivacyCategory.People]);
     }
 
     private static PullRequestListEntry ToEntry(PullRequestDocument document) =>
@@ -234,6 +268,11 @@ public sealed class PullRequestListReader(
         Guid? owner = null;
         try
         {
+            if (filter.Team is { } team)
+            {
+                filter = filter with { Members = await MembersAsync(filter, team, cancellationToken) };
+            }
+
             projects = await projectCatalog.GetAllAsync(cancellationToken);
             if (filter.UsesMe)
             {
@@ -243,6 +282,10 @@ public sealed class PullRequestListReader(
         catch (PullRequestSourceException exception)
         {
             return Found.Failed(new SearchError("azureDevOps", null, exception.Code, exception.Message, exception.Transient));
+        }
+        catch (TeamNotFoundException exception)
+        {
+            return Found.Failed(new SearchError("command", null, "teamNotFound", exception.Message, false));
         }
 
         if (filter.Project is not null)
@@ -327,6 +370,36 @@ public sealed class PullRequestListReader(
         }
     }
 
+    /// <summary>
+    /// The members of <c>Team</c> in <c>--project</c> or the configured project, or of <c>Project\Team</c>. Their pull
+    /// requests are listed from every project, unless <c>--project</c> narrows the list too.
+    /// </summary>
+    private async Task<IReadOnlySet<Guid>> MembersAsync(PullRequestFilter filter, string team, CancellationToken cancellationToken)
+    {
+        int split = team.IndexOf('\\', StringComparison.Ordinal);
+        string? project = split > 0 ? team[..split] : filter.Project ?? defaultProject;
+        string name = split > 0 ? team[(split + 1)..] : team;
+        if (project is null)
+        {
+            throw new TeamNotFoundException($"Say which project team '{team}' is in: --team <project>\\<team>, --project, or a configured project.");
+        }
+
+        try
+        {
+            IReadOnlyList<Guid> members = await (teams ?? throw new NotSupportedException("No team client."))().GetMemberIdsAsync(project, name, cancellationToken);
+            return members.ToHashSet();
+        }
+        catch (Exception exception) when (AdoReadExceptionTranslator.IsServiceFailure(exception))
+        {
+            (string code, string message, _) = AdoReadExceptionTranslator.Describe(exception);
+            throw code == "notFound"
+                ? new TeamNotFoundException($"Project {project} has no team '{name}'. 'team list --all' shows its teams.")
+                : new PullRequestSourceException(code, message, false);
+        }
+    }
+
+    private sealed class TeamNotFoundException(string message) : Exception(message);
+
     private PullRequestListQuery Echo(PullRequestFilter filter, int top, bool full) =>
         new(
             organizationUrl,
@@ -337,7 +410,10 @@ public sealed class PullRequestListReader(
             filter.Vote,
             filter.Status,
             top,
-            full);
+            full)
+        {
+            Team = filter.Team
+        };
 
     private string? Person(string? who) => PullRequestFilter.IsMe(who) ? who : privacy.Person(who);
 

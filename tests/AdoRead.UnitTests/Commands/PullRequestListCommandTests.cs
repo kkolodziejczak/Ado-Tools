@@ -37,6 +37,75 @@ public sealed class PullRequestListCommandTests
     }
 
     [Fact]
+    public async Task List_TeamListsThePullRequestsItsMembersCreatedInEveryProject()
+    {
+        var source = new FakeListSource();
+        source.TeamMembers[("Payments", "Payments Team")] = [Ana.Id, Me.Id];
+        source.Add(Payments, Pr(Payments, 10, creator: Ana));
+        source.Add(Billing, Pr(Billing, 20, creator: Me));
+        source.Add(Billing, Pr(Billing, 21, creator: Bob));
+
+        (int exitCode, JsonElement root) = await RunAsync(source, "pr", "list", "--team", @"Payments\Payments Team");
+
+        Assert.Equal(ExitCodes.Success, exitCode);
+        Assert.Equal([20, 10], Ids(root));
+        Assert.Equal(@"Payments\Payments Team", root.GetProperty("query").GetProperty("team").GetString());
+    }
+
+    [Fact]
+    public async Task List_TeamThatDoesNotExist_SaysSo()
+    {
+        var source = new FakeListSource();
+
+        (int exitCode, JsonElement root) = await RunAsync(source, "pr", "list", "--team", @"Payments\Nobody");
+
+        Assert.NotEqual(ExitCodes.Success, exitCode);
+        Assert.Equal("teamNotFound", root.GetProperty("errors")[0].GetProperty("code").GetString());
+    }
+
+    [Fact]
+    public async Task List_ReadyKeepsOnlyWhatAzureDevOpsWouldMergeNow()
+    {
+        var source = new FakeListSource { FailingCheckId = 11 };
+        source.Add(Payments, Pr(Payments, 10, creator: Me));
+        source.Add(Payments, Pr(Payments, 11, creator: Me));
+        PullRequestCandidate draft = Pr(Payments, 12, creator: Me);
+        source.Add(Payments, draft with { Document = draft.Document with { IsDraft = true } });
+        PullRequestCandidate conflicted = Pr(Payments, 13, creator: Me);
+        source.Add(Payments, conflicted with { Document = conflicted.Document with { MergeStatus = "conflicts" } });
+
+        (int exitCode, JsonElement root) = await RunAsync(source, "pr", "list", "--author", "me", "--ready");
+
+        Assert.Equal(ExitCodes.Success, exitCode);
+        Assert.Equal([10], Ids(root));
+        Assert.True(root.GetProperty("results")[0].GetProperty("readyToMerge").GetBoolean());
+        Assert.True(root.GetProperty("query").GetProperty("ready").GetBoolean());
+    }
+
+    [Fact]
+    public async Task List_ActivityTellsWhetherEachIsReadyToMerge()
+    {
+        var source = new FakeListSource { FailingCheckId = 11 };
+        source.Add(Payments, Pr(Payments, 10));
+        source.Add(Payments, Pr(Payments, 11));
+
+        (_, JsonElement root) = await RunAsync(source, "pr", "list", "--activity");
+
+        Assert.Equal([false, true], root.GetProperty("results").EnumerateArray().Select(entry => entry.GetProperty("readyToMerge").GetBoolean()));
+    }
+
+    [Theory]
+    [InlineData("--team", "T", "--author", "me")]
+    [InlineData("--ready", "--full")]
+    public async Task List_RefusesTeamWithAuthorAndReadyWithFull(params string[] options)
+    {
+        (int exitCode, JsonElement root) = await RunAsync(new FakeListSource(), ["pr", "list", .. options]);
+
+        Assert.Equal(ExitCodes.InvalidInputOrConfiguration, exitCode);
+        Assert.Equal("conflictingOptions", root.GetProperty("errors")[0].GetProperty("code").GetString());
+    }
+
+    [Fact]
     public async Task List_AuthorMeAsksAzureDevOpsForTheTokenOwnersPullRequests()
     {
         var source = new FakeListSource();
@@ -434,8 +503,22 @@ public sealed class PullRequestListCommandTests
 
     private sealed record RecordedCriteria(AdoProject Project, string Status, Guid? CreatorId, Guid? ReviewerId, int Skip);
 
-    private sealed class FakeListSource : IPullRequestSource, IProjectCatalog
+    private sealed class FakeListSource : IPullRequestSource, IProjectCatalog, ITeamClient
     {
+        /// <summary>Team members by (project, team); any other team doesn't exist.</summary>
+        public Dictionary<(string Project, string Team), Guid[]> TeamMembers { get; } = [];
+
+        /// <summary>A pull request whose blocking build failed.</summary>
+        public int? FailingCheckId { get; init; }
+
+        public Task<IReadOnlyList<AdoTeam>> GetTeamsAsync(string project, bool mine, CancellationToken cancellationToken) =>
+            throw new NotSupportedException();
+
+        public Task<IReadOnlyList<Guid>> GetMemberIdsAsync(string project, string team, CancellationToken cancellationToken) =>
+            TeamMembers.TryGetValue((project, team), out Guid[]? members)
+                ? Task.FromResult<IReadOnlyList<Guid>>(members)
+                : throw new Microsoft.VisualStudio.Services.WebApi.VssServiceResponseException(System.Net.HttpStatusCode.NotFound, "No such team.", null);
+
         private readonly Dictionary<Guid, List<PullRequestCandidate>> _byProject = [];
 
         public AdoProject? BrokenProject { get; init; }
@@ -513,7 +596,7 @@ public sealed class PullRequestListCommandTests
             return pullRequest.Id == BrokenActivityId
                 ? throw new PullRequestSourceException("forbidden", "Cannot read the policies.", false)
                 : new PullRequestActivityDocument(
-                    [new PullRequestCheckDocument(Guid.NewGuid(), "CI", PolicyEvaluations.BuildPolicyType, "Build", "approved", IsExpired: true, IsBlocking: true, BuildId: 501)],
+                    [new PullRequestCheckDocument(Guid.NewGuid(), "CI", PolicyEvaluations.BuildPolicyType, "Build", pullRequest.Id == FailingCheckId ? "rejected" : "approved", IsExpired: true, IsBlocking: true, BuildId: 501)],
                     [new PullRequestThreadActivityDocument(7, "active", 2, 31, Day(5), Day(4))]);
         }
 
@@ -567,7 +650,7 @@ public sealed class PullRequestListCommandTests
 
             public ISprintSource Sprints => throw new NotSupportedException();
 
-            public ITeamClient Teams => throw new NotSupportedException();
+            public ITeamClient Teams => source;
 
             public Task<Guid> GetTokenOwnerIdAsync(CancellationToken cancellationToken) => Task.FromResult(Owner);
 

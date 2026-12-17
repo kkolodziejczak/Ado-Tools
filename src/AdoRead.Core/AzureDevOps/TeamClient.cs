@@ -11,6 +11,10 @@ public interface ITeamClient
     /// is almost always the useful set when picking a team to read a sprint from.
     /// </summary>
     Task<IReadOnlyList<AdoTeam>> GetTeamsAsync(string project, bool mine, CancellationToken cancellationToken);
+
+    /// <summary>The identity IDs of the team's members; only <c>pr list --team</c> needs them.</summary>
+    Task<IReadOnlyList<Guid>> GetMemberIdsAsync(string project, string team, CancellationToken cancellationToken) =>
+        throw new NotSupportedException("This team client lists no members.");
 }
 
 public sealed class SdkTeamClient(TeamHttpClient client) : ITeamClient
@@ -32,5 +36,17 @@ public sealed class SdkTeamClient(TeamHttpClient client) : ITeamClient
             .Select(team => new AdoTeam(team.Id, team.Name, team.Description))
             .OrderBy(team => team.Name, StringComparer.Ordinal)
             .ToArray();
+    }
+
+    public async Task<IReadOnlyList<Guid>> GetMemberIdsAsync(string project, string team, CancellationToken cancellationToken)
+    {
+        List<Microsoft.VisualStudio.Services.WebApi.TeamMember> members = await client.GetTeamMembersWithExtendedPropertiesAsync(
+            project,
+            team,
+            top: null,
+            skip: null,
+            userState: null,
+            cancellationToken);
+        return [.. members.Select(member => Guid.TryParse(member.Identity?.Id, out Guid id) ? id : Guid.Empty).Where(id => id != Guid.Empty)];
     }
 }

@@ -97,6 +97,14 @@ public static class PullRequestModule
         {
             Description = $"Return every match as '{names.Invocation("show")}' would, with threads and work items, instead of a short entry."
         };
+        var teamOption = new Option<string?>("--team")
+        {
+            Description = "Only pull requests a member of this team created, from every project: the team's name in --project or the configured project, or <project>\\<team>."
+        };
+        var readyOption = new Option<bool>("--ready")
+        {
+            Description = "Only pull requests Azure DevOps would merge now: active, not a draft, no conflicts, and every required review and build passed. Adds --activity."
+        };
         var activityOption = new Option<bool>("--activity")
         {
             Description = "Add each pull request's checks (build and other branch policies, with expired builds) and its threads' status, comment count and last update, to notice what changed since the last call."
@@ -105,13 +113,13 @@ public static class PullRequestModule
         var command = new Command(
             "list",
             $"List pull requests by author, reviewer, vote, status or repository, newest first. Read one with '{names.Invocation("show")}'.");
-        foreach (Option option in new Option[] { configOption, projectOption, repositoryOption, authorOption, reviewerOption, voteOption, statusOption, topOption, fullOption, activityOption })
+        foreach (Option option in new Option[] { configOption, projectOption, repositoryOption, authorOption, reviewerOption, voteOption, teamOption, statusOption, topOption, fullOption, activityOption, readyOption })
         {
             command.Options.Add(option);
         }
 
         privacyOptions.AddTo(command);
-        Option<string?>[] filterOptions = [projectOption, repositoryOption, authorOption, reviewerOption, voteOption];
+        Option<string?>[] filterOptions = [projectOption, repositoryOption, authorOption, reviewerOption, voteOption, teamOption];
         command.SetAction(async (parseResult, cancellationToken) =>
         {
             bool compact = parseResult.GetValue(services.CompactOption);
@@ -125,9 +133,13 @@ public static class PullRequestModule
             Option<string?>? blank = filterOptions.FirstOrDefault(option =>
                 parseResult.GetResult(option) is not null && Clean(parseResult.GetValue(option)) is null);
             bool activity = parseResult.GetValue(activityOption);
+            bool ready = parseResult.GetValue(readyOption);
+            string? team = Clean(parseResult.GetValue(teamOption));
             (string Code, string Message)? invalid =
                 blank is not null ? ("emptyFilter", $"{blank.Name} needs a value.")
                 : full && activity ? ("conflictingOptions", "--activity adds to the short entries; --full already returns every thread.")
+                : full && ready ? ("conflictingOptions", "--ready filters the short entries by their checks; leave out --full.")
+                : team is not null && Clean(parseResult.GetValue(authorOption)) is not null ? ("conflictingOptions", "--team already says whose pull requests to list; leave out --author.")
                 : top is < 1 or > MaxTop ? ("invalidTop", $"--top must be between 1 and {MaxTop}.")
                 : !PullRequestFilter.Statuses.Contains(status) ? ("invalidStatus", $"--status must be one of {string.Join(", ", PullRequestFilter.Statuses)}.")
                 : vote is not null && !PullRequestFilter.Votes.ContainsKey(vote) ? ("invalidVote", $"--vote must be one of {string.Join(", ", PullRequestFilter.Votes.Keys)}.")
@@ -144,7 +156,10 @@ public static class PullRequestModule
                 Clean(parseResult.GetValue(authorOption)),
                 reviewer,
                 vote,
-                status);
+                status)
+            {
+                Team = team
+            };
             return full
                 ? await context.RunAsync(
                     kind,
@@ -159,7 +174,7 @@ public static class PullRequestModule
                     parseResult.GetValue(configOption),
                     compact,
                     privacyOptions.Read(parseResult),
-                    (session, configuration, privacy, token) => Reader(session, configuration, privacy).ListAsync(filter, top, activity, token),
+                    (session, configuration, privacy, token) => Reader(session, configuration, privacy).ListAsync(filter, top, activity, token, ready),
                     cancellationToken);
 
             PullRequestListReader Reader(IAdoSession session, AdoReadConfiguration configuration, EffectivePrivacy privacy) =>
@@ -170,7 +185,9 @@ public static class PullRequestModule
                     configuration.OrganizationUrl,
                     configuration.MaxParallelProjects,
                     services.TimeProvider,
-                    privacy);
+                    privacy,
+                    () => session.Teams,
+                    Clean(configuration.DefaultProject));
         });
         return command;
     }

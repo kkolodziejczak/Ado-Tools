@@ -31,6 +31,10 @@ public interface IAdoSession : IAsyncDisposable
 
     IPipelineSource Pipelines => throw new NotSupportedException();
 
+    IRepositoryCatalog Repositories => throw new NotSupportedException();
+
+    IPipelineCatalog PipelineCatalog => throw new NotSupportedException();
+
     /// <summary>The identity ID of the token's owner, which <c>me</c> stands for.</summary>
     /// <exception cref="PullRequestSourceException">Azure DevOps could not be asked.</exception>
     Task<Guid> GetTokenOwnerIdAsync(CancellationToken cancellationToken) => throw new NotSupportedException();
@@ -98,7 +102,13 @@ internal sealed class AdoSession : IAdoSession
         Teams = new SdkTeamClient(_teamClient);
         Wikis = new WikiSource(new SdkWikiClient(new WikiPageSdk(_wikiClient)), _wikiRestClient, _wikiRestClient, new WikiGitClient(_gitClient));
         Pipelines = new PipelineSource(new SdkPipelineClient(_buildClient, _testManagementClient, _testResultsClient));
+        Repositories = new SdkRepositoryCatalog(_gitClient);
+        PipelineCatalog = new SdkPipelineCatalog(_buildClient, organizationUrl);
     }
+
+    public IPipelineCatalog PipelineCatalog { get; }
+
+    public IRepositoryCatalog Repositories { get; }
 
     public IProjectCatalog Projects { get; }
 
