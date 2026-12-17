@@ -47,7 +47,8 @@ internal sealed class PullRequestCommenter(IPullRequestCommentClient client, IPe
     {
         (GitPullRequest pullRequest, PullRequestLocation location) = await PullRequestLookup.FindAsync(client, pullRequestId, cancellationToken);
         string key = draft.KeyFor(Target, pullRequestId, lines?.FilePath, lines?.Side, lines?.StartLine, lines?.EndLine);
-        using IDisposable postLock = await PostLock.AcquireAsync(organizationUrl, key, cancellationToken);
+        IDisposable postLock = await PostLock.AcquireAsync(organizationUrl, key, cancellationToken);
+        using var releasePostLock = new LockRelease(postLock);
         Person author = await _composer.GetAuthorAsync(cancellationToken);
         if (FindMarked(await GetThreadsAsync(location, cancellationToken), key, author) is { } earlier)
         {
@@ -55,9 +56,17 @@ internal sealed class PullRequestCommenter(IPullRequestCommentClient client, IPe
             {
                 Notice = CommentComposer.DuplicateNotice(draft, author, earlier.Comment.Content)
             };
-            return resolved
-                ? await ResolveAsync(location, earlier.Thread.Id, earlier.Thread.Status, duplicate, draft.DryRun, cancellationToken)
-                : new([duplicate]);
+            if (!resolved)
+            {
+                return new([duplicate]);
+            }
+
+            // Nothing is posted any more, so the comment's lock goes before the thread's, which 'pr thread
+            // resolve' and 'unresolve' take too: they never both decide from the same old status.
+            releasePostLock.Release();
+            using IDisposable statusLock = await PostLock.AcquireAsync(organizationUrl, $"thread-status:{pullRequestId}:{earlier.Thread.Id}", cancellationToken);
+            CommentThreadStatus status = (await GetThreadsAsync(location, cancellationToken)).FirstOrDefault(thread => thread.Id == earlier.Thread.Id)?.Status ?? earlier.Thread.Status;
+            return await ResolveAsync(location, earlier.Thread.Id, status, duplicate, draft.DryRun, cancellationToken);
         }
 
         LineAnchor? anchor = lines is null ? null : await AnchorAsync(location, lines, draft.ApprovedIterationId, cancellationToken);
@@ -408,4 +417,18 @@ internal sealed class PullRequestCommenter(IPullRequestCommentClient client, IPe
         };
 
     private sealed record LineAnchor(CommentAnchorDocument Document, int ChangeTrackingId, int EndOffset);
+}
+
+/// <summary>Releases a lock once, early or when disposed.</summary>
+internal sealed class LockRelease(IDisposable held) : IDisposable
+{
+    private IDisposable? _held = held;
+
+    public void Release()
+    {
+        _held?.Dispose();
+        _held = null;
+    }
+
+    public void Dispose() => Release();
 }

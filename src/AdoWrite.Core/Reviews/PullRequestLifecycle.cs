@@ -83,6 +83,11 @@ public sealed record MergeStrategyName(string Name, GitPullRequestMergeStrategy 
 }
 
 /// <summary>What <c>pr merge</c> asks for. Null <see cref="Strategy"/> keeps the one auto-complete set, or Azure DevOps' default.</summary>
+/// <summary>
+/// What <c>pr merge</c> asks for. Null <see cref="Strategy"/> keeps the one auto-complete set, or Azure DevOps'
+/// default. From the approval window <see cref="ApprovedTargetRefName"/> is set, and the commit and target
+/// the person saw must still be the pull request's, a missing commit included.
+/// </summary>
 internal sealed record MergeRequest(MergeStrategyName? Strategy, bool DeleteSourceBranch, bool AutoComplete, string? ApprovedSourceCommit, string? ApprovedTargetRefName = null);
 
 /// <summary>
@@ -128,13 +133,23 @@ internal sealed class PullRequestLifecycle(
             throw WriteException.Rejected("pullRequestIsDraft", $"Pull request {pullRequestId} is a draft; publish it first with 'pr update --draft false'.");
         }
 
-        if ((request.ApprovedSourceCommit is { } approved && approved != pullRequest.LastMergeSourceCommit?.CommitId)
-            || (request.ApprovedTargetRefName is { } target && target != pullRequest.TargetRefName))
+        if (request.ApprovedTargetRefName is { } target
+            && (target != pullRequest.TargetRefName || request.ApprovedSourceCommit != pullRequest.LastMergeSourceCommit?.CommitId))
         {
             throw WriteException.Rejected("pullRequestChanged", $"Pull request {pullRequestId} got new commits or another target branch after you approved the merge, so nothing was merged. Read it again and ask for the merge again.");
         }
 
-        var options = new GitPullRequestCompletionOptions { MergeStrategy = strategy, DeleteSourceBranch = request.DeleteSourceBranch };
+        // The options set in the portal, such as the merge commit message and closing linked work items, are
+        // kept; a policy bypass is never carried over, since the person approved no bypass.
+        GitPullRequestCompletionOptions? current = pullRequest.CompletionOptions;
+        var options = new GitPullRequestCompletionOptions
+        {
+            MergeStrategy = strategy,
+            DeleteSourceBranch = request.DeleteSourceBranch,
+            MergeCommitMessage = current?.MergeCommitMessage,
+            TransitionWorkItems = current?.TransitionWorkItems ?? false,
+            AutoCompleteIgnoreConfigIds = current?.AutoCompleteIgnoreConfigIds
+        };
         if (request.AutoComplete)
         {
             bool alreadySet = Guid.TryParse(pullRequest.AutoCompleteSetBy?.Id, out Guid setBy) && setBy == me.Id

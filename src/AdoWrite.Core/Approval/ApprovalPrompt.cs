@@ -85,6 +85,7 @@ public sealed class ApprovalPrompt(PendingWrites pending, ApprovalRunner runner,
             .. requests.Select((request, index) =>
                 new BatchItemOutcome(index + 1, request is null ? "(unreadable)" : ApprovalScreen.Describe(request), BatchItemStates.Waiting, null))
         ];
+        int? sending = null;
         try
         {
             for (int index = 0; index < items.Count; index++)
@@ -96,22 +97,31 @@ public sealed class ApprovalPrompt(PendingWrites pending, ApprovalRunner runner,
                         new BatchView(id, index, items),
                         cancellationToken,
                         // Kept before sending, so a window killed while posting leaves the write uncertain, never waiting.
-                        beforePost: () => batches.Record(id, [.. items.Select((item, at) => at == current
-                            ? item with { State = BatchItemStates.Uncertain, Detail = "The window ended while it was being sent; check Azure DevOps before asking for it again." }
-                            : item)]))
+                        beforePost: () =>
+                        {
+                            sending = current;
+                            batches.Record(id, [.. items.Select((item, at) => at == current ? Uncertain(item) : item)]);
+                        })
                     : (BatchItemStates.Failed, "This write can't be read, so it was not shown or posted.");
                 items[index] = items[index] with { State = state, Detail = detail };
+                sending = null;
                 batches.Record(id, items);
             }
         }
         finally
         {
-            batches.Finish(id, [.. items.Select(item => item.State == BatchItemStates.Waiting ? item with { State = BatchItemStates.NotShown } : item)]);
+            // A write the window was sending when it stopped may have reached Azure DevOps; the rest were not shown.
+            batches.Finish(id, [.. items.Select((item, at) => item.State != BatchItemStates.Waiting ? item
+                : at == sending ? Uncertain(item)
+                : item with { State = BatchItemStates.NotShown })]);
         }
 
         Show(ApprovalScreen.BatchSummary(new BatchView(id, -1, items)));
         ReadFreshKey();
     }
+
+    private static BatchItemOutcome Uncertain(BatchItemOutcome item) =>
+        item with { State = BatchItemStates.Uncertain, Detail = "The window ended while it was being sent; check Azure DevOps before asking for it again." };
 
     /// <summary>
     /// Shows one write until the person posts or cancels it, and returns what happened, as a state of
@@ -201,7 +211,10 @@ public sealed class ApprovalPrompt(PendingWrites pending, ApprovalRunner runner,
         return console.ReadKey();
     }
 
-    /// <summary>A run that throws becomes an error envelope, so the window says what went wrong instead of closing.</summary>
+    /// <summary>
+    /// A run that throws becomes an error envelope, so the window says what went wrong instead of closing.
+    /// A post may have reached Azure DevOps before it threw, so only a dry run counts as refused before sending.
+    /// </summary>
     private async Task<JsonElement> RunAsync(ApprovalRequest request, bool preview, CancellationToken cancellationToken)
     {
         try
@@ -210,7 +223,9 @@ public sealed class ApprovalPrompt(PendingWrites pending, ApprovalRunner runner,
         }
         catch (Exception exception) when (exception is not OperationCanceledException)
         {
-            return ApprovalRunner.Error("approvalRunFailed", exception.Message);
+            return preview
+                ? ApprovalRunner.Error("approvalRunFailed", exception.Message)
+                : ApprovalRunner.Failure("approvalRunFailed", exception.Message);
         }
     }
 

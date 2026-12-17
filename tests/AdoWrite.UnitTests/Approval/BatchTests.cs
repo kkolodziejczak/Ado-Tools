@@ -358,6 +358,34 @@ public sealed class BatchTests : IDisposable
     }
 
     [Fact]
+    public async Task ASubmittedBatch_NoWindowTookInFiveMinutes_ShowsWithdrawn()
+    {
+        string batch = await CreateAsync();
+        await Run("pr", "comment", "create", "42", "--body", "Stale.", "--batch", batch);
+        await Run("batch", "submit", batch);
+        _clock.Now += TimeSpan.FromMinutes(6);
+
+        (_, JsonElement shown) = await Run("batch", "show", batch);
+
+        Assert.Equal("withdrawn", shown.GetProperty("results")[0].GetProperty("state").GetString());
+    }
+
+    [Fact]
+    public async Task ABatchNearItsEnd_CantBeOpened_SoCleanupNeverDeletesItUnderAWindow()
+    {
+        string batch = await CreateAsync();
+        await Run("pr", "comment", "create", "42", "--body", "Late.", "--batch", batch);
+        _clock.Now += TimeSpan.FromHours(23.5);
+        await Run("batch", "submit", batch);
+
+        var console = new ScriptedConsole(ApprovalKeys.Post);
+        await Prompt(console, batch);
+
+        Assert.Empty(_session.FakePullRequests.CreatedThreads);
+        Assert.Contains("This batch isn't waiting here", console.LastScreen);
+    }
+
+    [Fact]
     public async Task AWriteOfABatch_FollowsTheRulesWhenItIsPosted()
     {
         string batch = await CreateAsync();

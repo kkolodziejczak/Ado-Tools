@@ -425,6 +425,26 @@ public sealed class ApprovalPromptTests : IDisposable
     }
 
     [Fact]
+    public async Task Merge_ApprovedWithoutACommit_IsNotSentOnceOneArrives()
+    {
+        _session.FakePullRequests.SourceCommitId = null!;
+        string id = await Save("pr", "merge", "42");
+        _factory.BeforeSession = session =>
+        {
+            if (session == 3)
+            {
+                _session.FakePullRequests.SourceCommitId = "pushed-later";
+            }
+        };
+        var console = new ScriptedConsole(Post);
+
+        await Prompt(console, id);
+
+        Assert.Empty(_session.FakeUpdates.Updates);
+        Assert.Contains("pullRequestChanged", console.LastScreen);
+    }
+
+    [Fact]
     public async Task Merge_KeepsTheStrategyTheWindowShowed()
     {
         _session.FakePullRequests.CompletionOptions = new GitPullRequestCompletionOptions { MergeStrategy = GitPullRequestMergeStrategy.Squash };

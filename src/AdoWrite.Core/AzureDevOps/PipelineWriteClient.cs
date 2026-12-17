@@ -42,8 +42,8 @@ public interface IPipelineWriteClient
 
     Task<PipelineRunInfo> RunAsync(string project, int pipelineId, string branch, IReadOnlyDictionary<string, string> parameters, CancellationToken cancellationToken);
 
-    /// <summary>The pipeline's recent runs on <paramref name="branch"/>, newest first.</summary>
-    Task<IReadOnlyList<PipelineRunInfo>> GetRecentRunsAsync(string project, int pipelineId, string branch, CancellationToken cancellationToken);
+    /// <summary>Every run of the pipeline on <paramref name="branch"/> that <paramref name="requestedFor"/> queued since <paramref name="since"/>, newest first.</summary>
+    Task<IReadOnlyList<PipelineRunInfo>> GetRecentRunsAsync(string project, int pipelineId, string branch, DateTime since, Guid requestedFor, CancellationToken cancellationToken);
 
     Task<PipelineRunInfo> GetRunAsync(string project, int runId, CancellationToken cancellationToken);
 
@@ -59,7 +59,8 @@ public interface IPipelineWriteClient
 
 public sealed class SdkPipelineWriteClient(PipelinesHttpClient pipelines, BuildHttpClient builds, PipelineApprovalHttpClient approvals) : IPipelineWriteClient
 {
-    private const int RecentRuns = 20;
+    /// <summary>Far more runs than one person queues of one pipeline and branch in a few minutes.</summary>
+    private const int RecentRuns = 1000;
 
     public async Task<IReadOnlyList<PipelineRef>> FindPipelinesAsync(string project, string name, CancellationToken cancellationToken)
     {
@@ -73,7 +74,15 @@ public sealed class SdkPipelineWriteClient(PipelinesHttpClient pipelines, BuildH
     public async Task<PipelineRunInfo> RunAsync(string project, int pipelineId, string branch, IReadOnlyDictionary<string, string> parameters, CancellationToken cancellationToken)
     {
         Run run = await pipelines.RunPipelineAsync(Parameters(branch, parameters, preview: false), project, pipelineId, pipelineVersion: null, userState: null, cancellationToken: cancellationToken);
-        return await GetRunAsync(project, run.Id, cancellationToken);
+        try
+        {
+            return await GetRunAsync(project, run.Id, cancellationToken);
+        }
+        catch (Exception exception) when (exception is not OperationCanceledException)
+        {
+            // The run is queued either way; what the run's own read would add is only its details.
+            return new PipelineRunInfo(run.Id, pipelineId, run.Pipeline?.Name ?? run.Name ?? string.Empty, branch, BuildStatus.NotStarted, null, null, DateTime.UtcNow, parameters);
+        }
     }
 
     private static RunPipelineParameters Parameters(string branch, IReadOnlyDictionary<string, string> parameters, bool preview)
@@ -89,11 +98,13 @@ public sealed class SdkPipelineWriteClient(PipelinesHttpClient pipelines, BuildH
         return run;
     }
 
-    public async Task<IReadOnlyList<PipelineRunInfo>> GetRecentRunsAsync(string project, int pipelineId, string branch, CancellationToken cancellationToken)
+    public async Task<IReadOnlyList<PipelineRunInfo>> GetRecentRunsAsync(string project, int pipelineId, string branch, DateTime since, Guid requestedFor, CancellationToken cancellationToken)
     {
-        List<Build> found = await builds.GetBuildsAsync(
+        List<Build> found = await ((BuildHttpClientBase)builds).GetBuildsAsync(
             project,
             definitions: [pipelineId],
+            minTime: since,
+            requestedFor: requestedFor.ToString(),
             branchName: branch,
             top: RecentRuns,
             queryOrder: BuildQueryOrder.QueueTimeDescending,

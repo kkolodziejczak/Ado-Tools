@@ -113,7 +113,8 @@ public static class BatchModule
         try
         {
             object result = await run();
-            await services.JsonOutput.WriteAsync(new SearchEnvelope<object>("1.0", kind, status, query, services.TimeProvider.GetUtcNow(), [result], []), compact, cancellationToken);
+            // Once a window holds the batch the agent must be told, even when it stopped the command meanwhile.
+            await services.JsonOutput.WriteAsync(new SearchEnvelope<object>("1.0", kind, status, query, services.TimeProvider.GetUtcNow(), [result], []), compact, CancellationToken.None);
             return ExitCodes.Success;
         }
         catch (WriteException exception)

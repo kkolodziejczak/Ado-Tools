@@ -101,10 +101,12 @@ public sealed class ApprovalRules
     /// (<paramref name="postsReply"/>) also posts in its thread, and a comment posted resolved
     /// (<paramref name="resolves"/>) also does <c>pr thread resolve</c>.
     /// </summary>
-    public static IReadOnlyList<string> KindsOf(string kind, bool postsReply, bool resolves) => kind switch
+    /// <param name="editsWorkItems">A pull-request update that links work items changes them too, so it also does <c>work-item update</c>.</param>
+    public static IReadOnlyList<string> KindsOf(string kind, bool postsReply, bool resolves, bool editsWorkItems = false) => kind switch
     {
         ThreadKinds.PullRequestResolve or ThreadKinds.PullRequestUnresolve when postsReply => [kind, CommentKinds.PullRequestReply],
         CommentKinds.PullRequestComment when resolves => [kind, ThreadKinds.PullRequestResolve],
+        PullRequestUpdateKinds.PullRequestUpdate when editsWorkItems => [kind, WorkItemKinds.WorkItemUpdate],
         _ => [kind]
     };
 
@@ -120,7 +122,7 @@ public sealed class ApprovalRules
         string denied = kinds.FirstOrDefault(kind => For(kind) == WriteRule.Deny) ?? kinds[0];
         return denied == kinds[0]
             ? $"This machine's administrator doesn't allow '{CommandOf(denied)}' writes."
-            : $"This machine's administrator doesn't allow '{CommandOf(denied)}' writes, and this '{CommandOf(kinds[0])}' {(denied == CommentKinds.PullRequestReply ? "posts a reply" : "resolves its thread")}.";
+            : $"This machine's administrator doesn't allow '{CommandOf(denied)}' writes, and this '{CommandOf(kinds[0])}' {denied switch { CommentKinds.PullRequestReply => "posts a reply", WorkItemKinds.WorkItemUpdate => "links work items", _ => "resolves its thread" }}.";
     }
 
     public static ApprovalRules Parse(string? value)

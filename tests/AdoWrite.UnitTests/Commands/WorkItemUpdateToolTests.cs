@@ -238,6 +238,26 @@ public sealed class WorkItemUpdateToolTests
     }
 
     [Fact]
+    public async Task Update_LeavesAnAreaAloneThatIsGivenWithoutItsProject()
+    {
+        Edits.Items[Fabricated.WorkItemId].Fields["System.AreaPath"] = $"{Fabricated.Project}\\Checkout";
+
+        int exitCode = await Run("work-item", "update", "7", "--area", "Checkout");
+
+        Assert.Equal(ExitCodes.Success, exitCode);
+        Assert.Empty(Edits.Updates);
+    }
+
+    [Fact]
+    public async Task Update_RefusesTheReasonTwice()
+    {
+        int exitCode = await Run("work-item", "update", "7", "--state", "Closed", "--reason", "Fixed", "--field", "System.Reason=Duplicate");
+
+        Assert.Equal(ExitCodes.InvalidInputOrConfiguration, exitCode);
+        Assert.Equal("conflictingOptions", Envelope().GetProperty("errors")[0].GetProperty("code").GetString());
+    }
+
+    [Fact]
     public async Task Update_SendsNothingWhenTheItemAlreadyLooksAsAsked()
     {
         Edits.Items[Fabricated.WorkItemId].Fields["System.Tags"] = "ready";

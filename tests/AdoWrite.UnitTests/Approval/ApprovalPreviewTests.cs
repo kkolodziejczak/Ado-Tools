@@ -28,6 +28,19 @@ public sealed class ApprovalPreviewTests
     }
 
     [Fact]
+    public void AnAutoComplete_WithoutACommitYet_StillShowsHowItMergesAndTheWarning()
+    {
+        using JsonDocument document = JsonDocument.Parse(
+            """{"results":[{"pullRequestId":42,"pullRequestTitle":"T","status":"active","previousStatus":"active","sourceRefName":"refs/heads/f","targetRefName":"refs/heads/main","sourceCommitId":null,"mergeStrategy":"squash","deleteSourceBranch":true,"autoComplete":true}]}""");
+
+        string[] texts = [.. ApprovalPreview.Lines(document.RootElement).Select(line => line.Text)];
+
+        Assert.Contains("Merge strategy: squash", texts);
+        Assert.Contains("Delete source branch: yes", texts);
+        Assert.Contains(texts, text => text.StartsWith("Merges: the newest commit once every required review and build passes", StringComparison.Ordinal));
+    }
+
+    [Fact]
     public void AControlCharacterInAColouredPart_IsShownAsItsCode()
     {
         ScreenLine printed = new ScreenLine([new("State: "), new("Done\u001b[2J", ScreenTone.After)]).Printable();

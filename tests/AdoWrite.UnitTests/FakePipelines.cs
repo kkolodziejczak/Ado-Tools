@@ -63,8 +63,8 @@ internal sealed class FakePipelineClient : IPipelineWriteClient
         return Task.FromResult(run);
     }
 
-    public Task<IReadOnlyList<PipelineRunInfo>> GetRecentRunsAsync(string project, int pipelineId, string branch, CancellationToken cancellationToken) =>
-        Task.FromResult<IReadOnlyList<PipelineRunInfo>>([.. Runs.Where(run => run.PipelineId == pipelineId && run.Branch == branch)]);
+    public Task<IReadOnlyList<PipelineRunInfo>> GetRecentRunsAsync(string project, int pipelineId, string branch, DateTime since, Guid requestedFor, CancellationToken cancellationToken) =>
+        Task.FromResult<IReadOnlyList<PipelineRunInfo>>([.. Runs.Where(run => run.PipelineId == pipelineId && run.Branch == branch && run.QueuedAtUtc >= since && run.RequestedForId == requestedFor)]);
 
     public Task<PipelineRunInfo> GetRunAsync(string project, int runId, CancellationToken cancellationToken) =>
         Runs.FirstOrDefault(run => run.Id == runId) is { } run ? Task.FromResult(run) : throw Fabricated.NotFound();

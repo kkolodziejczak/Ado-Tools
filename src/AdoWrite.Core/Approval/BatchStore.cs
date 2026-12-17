@@ -1,6 +1,7 @@
 using System.CommandLine;
 using System.Globalization;
 using System.Text.Json;
+using AdoRead.Output;
 using AdoWrite.Comments;
 
 namespace AdoWrite.Approval;
@@ -31,6 +32,15 @@ public sealed class BatchStore(string directory, TimeProvider timeProvider) : IW
     /// <summary>Longer than any window takes to open after a submit.</summary>
     private static readonly TimeSpan ClaimableFor = TimeSpan.FromMinutes(5);
 
+    /// <summary>
+    /// A window takes a batch only this long before it expires, so the cleanup of expired batches, which
+    /// decides from a claim it read a moment earlier, can't delete a batch a window has just taken.
+    /// </summary>
+    private static readonly TimeSpan ClaimMargin = TimeSpan.FromHours(1);
+
+    /// <summary>How long a command waits for another one working on the same batch.</summary>
+    private static readonly TimeSpan LockWait = TimeSpan.FromSeconds(30);
+
     private static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web) { WriteIndented = true };
 
     public string Directory { get; } = directory;
@@ -52,7 +62,7 @@ public sealed class BatchStore(string directory, TimeProvider timeProvider) : IW
         DeleteExpired(now);
         string id = Guid.NewGuid().ToString("D");
         CreatePrivateDirectory(Folder(id));
-        File.WriteAllText(Path.Combine(Folder(id), BatchFile), JsonSerializer.Serialize(new BatchFileContent(id, now), JsonOptions));
+        WriteAtomically(Path.Combine(Folder(id), BatchFile), JsonSerializer.Serialize(new BatchFileContent(id, now), JsonOptions));
         return new BatchDocument(BatchStates.Open, id, now, now + ExpiresAfter, []);
     }
 
@@ -73,7 +83,7 @@ public sealed class BatchStore(string directory, TimeProvider timeProvider) : IW
         using IDisposable batchLock = await LockAsync(id, cancellationToken);
         RequireOpen(id);
         List<string> order = [.. ReadOrder(id), requestId];
-        File.WriteAllText(Path.Combine(Folder(id), OrderFile), JsonSerializer.Serialize(order, JsonOptions));
+        WriteAtomically(Path.Combine(Folder(id), OrderFile), JsonSerializer.Serialize(order, JsonOptions));
         return order.Count;
     }
 
@@ -97,7 +107,7 @@ public sealed class BatchStore(string directory, TimeProvider timeProvider) : IW
             throw WriteException.Rejected("batchEmpty", $"Batch {id} has no writes. Add them with --batch {id} on each write command, then submit it.");
         }
 
-        File.WriteAllText(Path.Combine(Folder(id), SubmittedFile), timeProvider.GetUtcNow().ToString("O", CultureInfo.InvariantCulture));
+        WriteAtomically(Path.Combine(Folder(id), SubmittedFile), timeProvider.GetUtcNow().ToString("O", CultureInfo.InvariantCulture));
         return count;
     }
 
@@ -113,8 +123,10 @@ public sealed class BatchStore(string directory, TimeProvider timeProvider) : IW
     /// </summary>
     public IReadOnlyList<ApprovalRequest?>? Claim(string id)
     {
+        DateTimeOffset now = timeProvider.GetUtcNow();
         if (!IsValidId(id) || !Path.IsPathRooted(Directory) || SubmittedAt(id) is not { } submitted
-            || timeProvider.GetUtcNow() - submitted > ClaimableFor
+            || now - submitted > ClaimableFor
+            || CreatedAt(id) is not { } created || now - created > ExpiresAfter - ClaimMargin
             || !TryCreateClaim(id, ClaimedByWindow + Environment.ProcessId.ToString(CultureInfo.InvariantCulture)))
         {
             return null;
@@ -132,7 +144,7 @@ public sealed class BatchStore(string directory, TimeProvider timeProvider) : IW
     {
         if (IsValidId(id) && System.IO.Directory.Exists(Folder(id)))
         {
-            File.WriteAllText(Path.Combine(Folder(id), OutcomesFile), JsonSerializer.Serialize(outcomes, JsonOptions));
+            WriteAtomically(Path.Combine(Folder(id), OutcomesFile), JsonSerializer.Serialize(outcomes, JsonOptions));
         }
     }
 
@@ -145,7 +157,7 @@ public sealed class BatchStore(string directory, TimeProvider timeProvider) : IW
         }
 
         Record(id, outcomes);
-        File.WriteAllText(Path.Combine(Folder(id), FinishedFile), timeProvider.GetUtcNow().ToString("O", CultureInfo.InvariantCulture));
+        WriteAtomically(Path.Combine(Folder(id), FinishedFile), timeProvider.GetUtcNow().ToString("O", CultureInfo.InvariantCulture));
         string items = Path.Combine(Folder(id), ItemsFolder);
         if (System.IO.Directory.Exists(items))
         {
@@ -157,15 +169,15 @@ public sealed class BatchStore(string directory, TimeProvider timeProvider) : IW
     public BatchDocument Show(string id)
     {
         BatchFileContent batch = ReadBatch(id);
-        string claim = Path.Combine(Folder(id), ClaimFile);
         string state = File.Exists(Path.Combine(Folder(id), FinishedFile)) ? BatchStates.Done
-            : File.Exists(claim) ? File.ReadAllText(claim) switch
+            : ReadClaim(id) is { } claim ? claim switch
             {
                 Withdrawn => BatchStates.Withdrawn,
                 { } window when IsOpenWindow(window) => BatchStates.InWindow,
                 _ => BatchStates.Closed
             }
-            : SubmittedAt(id) is not null ? BatchStates.Submitted
+            // A submit whose command ended before any window took it is withdrawn once no window may take it.
+            : SubmittedAt(id) is { } submitted ? (timeProvider.GetUtcNow() - submitted > ClaimableFor ? BatchStates.Withdrawn : BatchStates.Submitted)
             : BatchStates.Open;
         PendingWrites items = Items(id);
         IReadOnlyList<BatchItemOutcome> shown = ReadOutcomes(id)
@@ -213,16 +225,58 @@ public sealed class BatchStore(string directory, TimeProvider timeProvider) : IW
         }
     }
 
-    private List<string> ReadOrder(string id)
+    private List<string> ReadOrder(string id) =>
+        ReadState(id, OrderFile, text => JsonSerializer.Deserialize<List<string>>(text, JsonOptions)) ?? [];
+
+    private IReadOnlyList<BatchItemOutcome>? ReadOutcomes(string id) =>
+        ReadState(id, OutcomesFile, text => JsonSerializer.Deserialize<List<BatchItemOutcome>>(text, JsonOptions));
+
+    /// <summary>One of the batch's state files, or null when it has none; a file that can't be read is an error the agent is told, never a crash.</summary>
+    private T? ReadState<T>(string id, string file, Func<string, T?> parse)
+        where T : class
     {
-        string path = Path.Combine(Folder(id), OrderFile);
-        return File.Exists(path) ? JsonSerializer.Deserialize<List<string>>(File.ReadAllText(path), JsonOptions) ?? [] : [];
+        string path = Path.Combine(Folder(id), file);
+        try
+        {
+            return File.Exists(path) ? parse(File.ReadAllText(path)) : null;
+        }
+        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or JsonException)
+        {
+            throw new WriteException("approval", "batchUnreadable", $"Batch {id} can't be read ({file}): {exception.Message} Create a new batch, and check with ado-read what its window posted.", ExitCodes.Error);
+        }
     }
 
-    private IReadOnlyList<BatchItemOutcome>? ReadOutcomes(string id)
+    private string? ReadClaim(string id)
     {
-        string path = Path.Combine(Folder(id), OutcomesFile);
-        return File.Exists(path) ? JsonSerializer.Deserialize<List<BatchItemOutcome>>(File.ReadAllText(path), JsonOptions) : null;
+        try
+        {
+            string path = Path.Combine(Folder(id), ClaimFile);
+            return File.Exists(path) ? File.ReadAllText(path) : null;
+        }
+        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+        {
+            return null;
+        }
+    }
+
+    private DateTimeOffset? CreatedAt(string id)
+    {
+        try
+        {
+            return JsonSerializer.Deserialize<BatchFileContent>(File.ReadAllText(Path.Combine(Folder(id), BatchFile)), JsonOptions)?.CreatedAtUtc;
+        }
+        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or JsonException)
+        {
+            return null;
+        }
+    }
+
+    /// <summary>Writes the whole file or nothing: a reader never sees half of it, even when the process is killed while writing.</summary>
+    private static void WriteAtomically(string path, string text)
+    {
+        string temporary = $"{path}.{Guid.NewGuid():N}.tmp";
+        File.WriteAllText(temporary, text);
+        File.Move(temporary, path, overwrite: true);
     }
 
     private DateTimeOffset? SubmittedAt(string id)
@@ -235,21 +289,49 @@ public sealed class BatchStore(string directory, TimeProvider timeProvider) : IW
 
     private string Folder(string id) => Path.Combine(Directory, id);
 
-    /// <summary>Adds, removes and submits of one batch take turns, also across processes.</summary>
-    private Task<IDisposable> LockAsync(string id, CancellationToken cancellationToken) =>
-        PostLock.AcquireAsync(new Uri("file:///ado-write-batch/"), id, cancellationToken);
-
-    private bool TryCreateClaim(string id, string claimant)
+    /// <summary>Adds, removes and submits of one batch take turns, also across processes, waiting at most <see cref="LockWait"/>.</summary>
+    private static async Task<IDisposable> LockAsync(string id, CancellationToken cancellationToken)
     {
+        using var wait = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        wait.CancelAfter(LockWait);
         try
         {
-            using var claim = new FileStream(Path.Combine(Folder(id), ClaimFile), FileMode.CreateNew, FileAccess.Write, FileShare.None);
-            claim.Write(System.Text.Encoding.UTF8.GetBytes(claimant));
+            return await PostLock.AcquireAsync(new Uri("file:///ado-write-batch/"), id, wait.Token);
+        }
+        catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
+        {
+            throw new WriteException("approval", "batchBusy", $"Another command has worked on batch {id} for {LockWait.TotalSeconds:0} seconds. Try again shortly.", ExitCodes.Error, transient: true);
+        }
+    }
+
+    /// <summary>
+    /// The claim appears whole or not at all: it is written to a file of its own and then moved into
+    /// place, which fails when another window or a withdrawal claimed the batch first.
+    /// </summary>
+    private bool TryCreateClaim(string id, string claimant)
+    {
+        string path = Path.Combine(Folder(id), ClaimFile);
+        string temporary = $"{path}.{Guid.NewGuid():N}.tmp";
+        try
+        {
+            File.WriteAllText(temporary, claimant);
+            File.Move(temporary, path, overwrite: false);
             return true;
         }
         catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
         {
             return false;
+        }
+        finally
+        {
+            try
+            {
+                File.Delete(temporary);
+            }
+            catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+            {
+                // Removed with the batch folder.
+            }
         }
     }
 
@@ -285,12 +367,9 @@ public sealed class BatchStore(string directory, TimeProvider timeProvider) : IW
 
     private bool IsExpired(string id, DateTimeOffset now)
     {
-        string batch = Path.Combine(Folder(id), BatchFile);
-        DateTimeOffset created = File.Exists(batch) && JsonSerializer.Deserialize<BatchFileContent>(File.ReadAllText(batch), JsonOptions) is { } content
-            ? content.CreatedAtUtc
-            : new DateTimeOffset(System.IO.Directory.GetCreationTimeUtc(Folder(id)), TimeSpan.Zero);
-        string claim = Path.Combine(Folder(id), ClaimFile);
-        bool shownNow = File.Exists(claim) && !File.Exists(Path.Combine(Folder(id), FinishedFile)) && IsOpenWindow(File.ReadAllText(claim));
+        // A batch file that can't be read dates the batch by its folder, so a damaged batch still expires.
+        DateTimeOffset created = CreatedAt(id) ?? new DateTimeOffset(System.IO.Directory.GetCreationTimeUtc(Folder(id)), TimeSpan.Zero);
+        bool shownNow = !File.Exists(Path.Combine(Folder(id), FinishedFile)) && ReadClaim(id) is { } claim && IsOpenWindow(claim);
         return now - created > ExpiresAfter && !shownNow;
     }
 

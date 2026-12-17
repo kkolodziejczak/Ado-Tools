@@ -97,6 +97,12 @@ public sealed record ApprovalRequest(string Id, string Kind, IReadOnlyList<strin
                 .. Without("--project").Skip(1),
                 "--project=" + project
             ],
+            // The sprint by the path the dry run resolved its name to, so a sprint renamed meanwhile can't stand in for it.
+            WorkItems.WorkItemKinds.WorkItemUpdate when results is [var update] && ChangeTo(update, "Sprint") is { } sprint =>
+            [
+                .. Without("--sprint"),
+                "--sprint=" + sprint
+            ],
             // Reviewers by the identity the dry run resolved, as for a new pull request.
             PullRequestUpdateKinds.PullRequestUpdate =>
             [
@@ -161,6 +167,12 @@ public sealed record ApprovalRequest(string Id, string Kind, IReadOnlyList<strin
 
     private static JsonElement? Object(JsonElement element, string name) =>
         element.TryGetProperty(name, out JsonElement value) && value.ValueKind == JsonValueKind.Object ? value : null;
+
+    /// <summary>The value a work-item update's result says <paramref name="field"/> changes to.</summary>
+    private static string? ChangeTo(JsonElement result, string field) =>
+        result.TryGetProperty("changes", out JsonElement changes) && changes.ValueKind == JsonValueKind.Array
+            ? changes.EnumerateArray().Where(change => Text(change, "field") == field).Select(change => Text(change, "after")).FirstOrDefault()
+            : null;
 
     private static string? Number(JsonElement element, string name) =>
         element.TryGetProperty(name, out JsonElement value) && value.ValueKind == JsonValueKind.Number ? value.GetRawText() : null;

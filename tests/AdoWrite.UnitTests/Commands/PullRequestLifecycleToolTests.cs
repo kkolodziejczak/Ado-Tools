@@ -90,6 +90,17 @@ public sealed class PullRequestLifecycleToolTests
     }
 
     [Fact]
+    public async Task Merge_KeepsTheCompletionOptionsSetInThePortal_ButNeverABypass()
+    {
+        _session.FakePullRequests.CompletionOptions = new GitPullRequestCompletionOptions { MergeCommitMessage = "Retry uploads", TransitionWorkItems = true, BypassPolicy = true };
+
+        await Run("pr", "merge", "42", "--merge-strategy", "squash");
+
+        GitPullRequestCompletionOptions sent = Assert.Single(_session.FakeUpdates.Updates).CompletionOptions;
+        Assert.Equal(("Retry uploads", true, false), (sent.MergeCommitMessage, sent.TransitionWorkItems, sent.BypassPolicy));
+    }
+
+    [Fact]
     public async Task Merge_OfAMergedPullRequest_ChangesNothing()
     {
         _session.FakePullRequests.Status = PullRequestStatus.Completed;

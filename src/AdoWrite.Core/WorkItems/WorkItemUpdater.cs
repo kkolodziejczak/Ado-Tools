@@ -85,7 +85,12 @@ internal sealed class WorkItemUpdater(IWorkItemEditClient client, IPeopleDirecto
         await SetAssigneeAsync(change.Assignee, item, author, Set, cancellationToken);
         if (change.Area is not null)
         {
-            Set("Area", "System.AreaPath", Field(item, "System.AreaPath"), change.Area, change.Area);
+            // An area may be given with or without the project, which the stored path always starts with.
+            string currentArea = Field(item, "System.AreaPath");
+            string area = change.Area.Trim('\\');
+            bool sameArea = string.Equals(currentArea, area, StringComparison.OrdinalIgnoreCase)
+                || string.Equals(currentArea, $"{project}\\{area}", StringComparison.OrdinalIgnoreCase);
+            Set("Area", "System.AreaPath", currentArea, change.Area, change.Area, differs: !sameArea);
         }
 
         if (change.Sprint is not null)

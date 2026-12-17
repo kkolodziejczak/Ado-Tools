@@ -209,7 +209,8 @@ public static class PullRequestWriteModule
                         await new PullRequestUpdater(session, configuration.OrganizationUrl).UpdateAsync(pullRequest.Id, change, preview, requestToken)
                     ]),
                     preview,
-                    description);
+                    description,
+                    AlsoEditsWorkItems: change.WorkItems.Count > 0);
             },
             cancellationToken));
         return command;

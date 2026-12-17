@@ -102,7 +102,7 @@ internal sealed class WriteCommandContext(
                 throw WriteException.Rejected("conflictingOptions", "--batch adds the write to a batch and runs its dry run already; leave out --dry-run.");
             }
 
-            IReadOnlyList<string> kinds = ApprovalRules.KindsOf(kind, postsReply: target.Body is not null, resolves: target.AlsoResolves);
+            IReadOnlyList<string> kinds = ApprovalRules.KindsOf(kind, postsReply: target.Body is not null, resolves: target.AlsoResolves, editsWorkItems: target.AlsoEditsWorkItems);
             WriteRule rule = target.IsPreview ? WriteRule.Allow : approval.Rules.For(kinds);
             if (rule == WriteRule.Deny)
             {
@@ -377,7 +377,7 @@ internal sealed class WriteCommandContext(
 /// the text read from <c>--body</c> or <c>--body-file</c>, which a write waiting for approval keeps, and
 /// <see cref="Attachments"/> the files it uploads. <see cref="Links"/> are other resources it names by ID or
 /// URL, such as a new work item's parent; like the target, each must be in the configured organization.
-/// <see cref="AlsoResolves"/> marks a comment that resolves its thread too.
+/// <see cref="AlsoResolves"/> marks a comment that resolves its thread too, and <see cref="AlsoEditsWorkItems"/> a pull-request update that links work items.
 /// </summary>
 internal sealed record WriteTarget<TDocument>(
     AdoReference Reference,
@@ -387,7 +387,8 @@ internal sealed record WriteTarget<TDocument>(
     string? Body = null,
     IReadOnlyList<CommentAttachment>? Attachments = null,
     IReadOnlyList<AdoReference>? Links = null,
-    bool AlsoResolves = false);
+    bool AlsoResolves = false,
+    bool AlsoEditsWorkItems = false);
 
 /// <summary>A write waiting in its approval window: nothing was posted yet.</summary>
 internal sealed record PendingWriteDocument(string Outcome, string ApprovalId, string Message)

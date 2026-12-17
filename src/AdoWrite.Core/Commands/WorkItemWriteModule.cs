@@ -105,6 +105,11 @@ public static class WorkItemWriteModule
                     parentReference?.Id,
                     [.. pullRequestReferences.Select(pr => pr.Id).Distinct()],
                     WorkItemFieldValues.Parse(parseResult.GetValue(field) ?? []));
+                if (change.Reason is not null && change.Fields.Any(field => string.Equals(field.Key, "System.Reason", StringComparison.OrdinalIgnoreCase)))
+                {
+                    throw WriteException.Rejected("conflictingOptions", "--reason sets System.Reason; leave out --field System.Reason.");
+                }
+
                 if (change is { State: null, Title: null, Assignee: null, Area: null, Sprint: null, AddTags.Count: 0, RemoveTags.Count: 0, Parent: null, PullRequests.Count: 0, Fields.Count: 0 })
                 {
                     throw WriteException.Rejected("changeRequired", "Say what to change: --state, --title, --assignee, --area, --sprint, --tag, --remove-tag, --parent, --pr or --field.");

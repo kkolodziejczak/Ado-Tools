@@ -170,9 +170,12 @@ public static class ApprovalPreview
     {
         lines.Add(Change("Status", String(result, "previousStatus"), String(result, "status")));
         lines.Add(new($"Branches: {Branch(String(result, "sourceRefName"))} → {Branch(String(result, "targetRefName"))}"));
-        if (String(result, "sourceCommitId") is { } commit && result.TryGetProperty("autoComplete", out _))
+        if (result.TryGetProperty("autoComplete", out _))
         {
-            lines.Add(new($"Merges commit: {commit[..Math.Min(12, commit.Length)]}"));
+            string commit = String(result, "sourceCommitId") is { } id ? id[..Math.Min(12, id.Length)] : "none yet";
+            lines.Add(Bool(result, "autoComplete")
+                ? new($"Merges: the newest commit once every required review and build passes, also one pushed later (now {commit})", ScreenTone.Warning)
+                : new($"Merges commit: {commit}"));
             lines.Add(new($"Merge strategy: {String(result, "mergeStrategy") ?? "Azure DevOps' default (merge commit)"}"));
             lines.Add(new($"Delete source branch: {(Bool(result, "deleteSourceBranch") ? "yes" : "no")}"));
             if (Bool(result, "autoComplete"))

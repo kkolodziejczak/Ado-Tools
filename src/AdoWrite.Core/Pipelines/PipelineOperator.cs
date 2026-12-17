@@ -88,8 +88,8 @@ internal sealed class PipelineOperator(IPipelineWriteClient client, IPeopleDirec
         PipelineRef definition = await FindPipelineAsync(project, pipeline, cancellationToken);
         Person me = await AzureDevOpsCall.RunAsync(() => people.GetSignedInUserAsync(cancellationToken), cancellationToken);
         using IDisposable runLock = await PostLock.AcquireAsync(organizationUrl, $"pipeline-run:{project}:{definition.Id}:{branch}", cancellationToken);
-        IReadOnlyList<PipelineRunInfo> recent = await AzureDevOpsCall.RunAsync(() => client.GetRecentRunsAsync(project, definition.Id, branch, cancellationToken), cancellationToken);
         DateTime since = clock.GetUtcNow().UtcDateTime - DuplicateWindow;
+        IReadOnlyList<PipelineRunInfo> recent = await AzureDevOpsCall.RunAsync(() => client.GetRecentRunsAsync(project, definition.Id, branch, since, me.Id, cancellationToken), cancellationToken);
         if (recent.FirstOrDefault(run => run.RequestedForId == me.Id && run.QueuedAtUtc >= since && SameParameters(run.Parameters, parameters)) is { } earlier)
         {
             return Document(PipelineOutcomes.Existing, earlier, project, definition, branch, parameters, me) with

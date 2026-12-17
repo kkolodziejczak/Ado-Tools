@@ -42,7 +42,7 @@ public sealed class ApprovalRunner(
         }
 
         ApprovalRules current = rules?.Invoke() ?? ApprovalRules.AskForEveryWrite;
-        IReadOnlyList<string> kinds = ApprovalRules.KindsOf(request.Kind, postsReply: request.Option("--body") is not null, resolves: request.Flag("--resolved"));
+        IReadOnlyList<string> kinds = ApprovalRules.KindsOf(request.Kind, postsReply: request.Option("--body") is not null, resolves: request.Flag("--resolved"), editsWorkItems: request.Option("--work-item") is not null);
         if (current.For(kinds) == WriteRule.Deny)
         {
             return (Error("writeDenied", $"{current.DenialOf(kinds)} Nothing was posted."), ExitCodes.Error);
@@ -96,6 +96,10 @@ public sealed class ApprovalRunner(
         using JsonDocument document = JsonDocument.Parse(output.ToString());
         return (document.RootElement.Clone(), exitCode);
     }
+
+    /// <summary>A failure while posting: part of the write may have reached Azure DevOps.</summary>
+    internal static JsonElement Failure(string code, string message) =>
+        JsonSerializer.SerializeToElement(new { status = "error", errors = new[] { new { code, message } } });
 
     /// <summary>A refusal of this window's own, before any request: nothing reached Azure DevOps.</summary>
     internal static JsonElement Error(string code, string message) =>

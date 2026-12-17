@@ -54,7 +54,8 @@ public sealed record ApprovedPlan(IReadOnlyList<string> AttachmentSha256, int? I
             .FirstOrDefault(ids => ids is not null);
         return new ApprovedPlan(attachments, iteration, revision, sourceCommit)
         {
-            TargetRefName = sourceCommit is null ? null : Text("targetRefName"),
+            // A merge's result carries autoComplete; its target is pinned whether or not it has a commit yet.
+            TargetRefName = comments.Any(result => result.TryGetProperty("autoComplete", out _)) ? Text("targetRefName") : null,
             ApprovalIds = approvals,
             PreviousText = Text("previousText")
         };
