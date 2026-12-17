@@ -43,7 +43,7 @@ internal sealed class WorkItemUpdater(IWorkItemEditClient client, IPeopleDirecto
 {
     private const string ParentLink = "System.LinkTypes.Hierarchy-Reverse";
 
-    private readonly WorkItemCreator _resolver = new(client, people, pullRequests, organizationUrl);
+    private readonly WorkItemCreator _resolver = new(client, people, pullRequests, organizationUrl, TimeProvider.System);
 
     public async Task<UpdatedWorkItemDocument> UpdateAsync(int id, WorkItemChange change, int? approvedRevision, bool dryRun, CancellationToken cancellationToken)
     {

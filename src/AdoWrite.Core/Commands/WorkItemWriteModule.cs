@@ -20,11 +20,11 @@ public static class WorkItemWriteModule
     public static CommandModule Create(IAdoWriteSessionFactory sessionFactory, WriteApproval approval) => new(
         "work-item",
         "Create a work item, move one to another state, or comment in its discussion.",
-        (target, names, services) => Configure(target, new WriteCommandContext(services, sessionFactory, approval, names)));
+        (target, names, services) => Configure(target, new WriteCommandContext(services, sessionFactory, approval, names), services.TimeProvider));
 
-    private static IReadOnlyDictionary<Command, string> Configure(Command target, WriteCommandContext context)
+    private static IReadOnlyDictionary<Command, string> Configure(Command target, WriteCommandContext context, TimeProvider clock)
     {
-        Command create = CreateCreateCommand(context);
+        Command create = CreateCreateCommand(context, clock);
         Command update = CreateUpdateCommand(context);
         Command commentCreate = CreateCommentCommand(context);
         Command commentUpdate = CreateCommentUpdateCommand(context);
@@ -142,7 +142,7 @@ public static class WorkItemWriteModule
         AdoReferenceParser.ParseWorkItem(value)
         ?? throw WriteException.Rejected("invalidWorkItemId", "The work-item reference must be a positive integer or an Azure DevOps work-item URL.");
 
-    private static Command CreateCreateCommand(WriteCommandContext context)
+    private static Command CreateCreateCommand(WriteCommandContext context, TimeProvider clock)
     {
         var project = new Option<string?>("--project") { Description = "Project to create the work item in. Defaults to the configured project." };
         var type = new Option<string?>("--type") { Description = "Work-item type, such as Bug, Task, 'User Story' or a custom type. 'ado-read work-item type list' shows them." };
@@ -234,7 +234,7 @@ public static class WorkItemWriteModule
                             stateName,
                             keyText,
                             preview);
-                        CreatedWorkItemDocument created = await new WorkItemCreator(session.WorkItemEdits, session.People, session.PullRequests, configuration.OrganizationUrl)
+                        CreatedWorkItemDocument created = await new WorkItemCreator(session.WorkItemEdits, session.People, session.PullRequests, configuration.OrganizationUrl, clock)
                             .CreateAsync(request, requestToken);
                         return new WriteOutcome<CreatedWorkItemDocument>([created]);
                     },

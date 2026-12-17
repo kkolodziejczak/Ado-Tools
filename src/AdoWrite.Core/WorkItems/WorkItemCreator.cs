@@ -40,13 +40,16 @@ internal sealed record WorkItemRequest(
 /// Creates a work item of any type the project has. The body goes to Repro Steps when the type has it,
 /// else to Description, in Markdown, and ends with the hidden marker of the write's key. An item of yours
 /// with the same type, title and key is returned instead, so running the command again creates no second
-/// one. A dry run lets Azure DevOps check the whole item against the process rules and saves nothing.
+/// one. A create that got no answer may still be saved after the search, so a run with the same key waits
+/// for it (<see cref="UnansweredCreate"/>). A dry run lets Azure DevOps check the whole item against the
+/// process rules and saves nothing.
 /// </summary>
 internal sealed class WorkItemCreator(
     IWorkItemEditClient client,
     IPeopleDirectory people,
     IPullRequestCommentClient pullRequests,
-    Uri organizationUrl)
+    Uri organizationUrl,
+    TimeProvider clock)
 {
     public const string ReproSteps = "Microsoft.VSTS.TCM.ReproSteps";
     public const string Description = "System.Description";
@@ -72,7 +75,13 @@ internal sealed class WorkItemCreator(
         using IDisposable createLock = await PostLock.AcquireAsync(organizationUrl, $"work-item-create:{key}", cancellationToken);
         if (await FindExistingAsync(request, type.Name, bodyField, key, cancellationToken) is { } existing)
         {
+            UnansweredCreate.Clear(organizationUrl, key);
             return Existing(existing, request, type.Name, bodyField, key, author);
+        }
+
+        if (!request.DryRun)
+        {
+            RefuseWhileUnanswered(key);
         }
 
         IReadOnlyList<FieldValue> fields = await ConvertFieldsAsync(request.Project, request.Type, request.Fields, typeFields, author, cancellationToken);
@@ -85,9 +94,9 @@ internal sealed class WorkItemCreator(
         string body = Compose(request, author, key);
         JsonPatchDocument patch = Patch(request, bodyField, body, iteration, assignee?.Account, fields, parent, pullRequestLinks);
         bool dryRun = request.DryRun;
-        WorkItem saved = await SaveAsync(
-            () => client.CreateAsync(request.Project, type.Name, patch, validateOnly: dryRun, cancellationToken),
-            cancellationToken);
+        WorkItem saved = dryRun
+            ? await SaveAsync(() => client.CreateAsync(request.Project, type.Name, patch, validateOnly: true, cancellationToken), cancellationToken)
+            : await SaveAnsweredAsync(() => client.CreateAsync(request.Project, type.Name, patch, validateOnly: false, cancellationToken), key, cancellationToken);
         return new CreatedWorkItemDocument(
             dryRun ? WorkItemOutcomes.Preview : WorkItemOutcomes.Created,
             dryRun ? null : saved.Id,
@@ -186,6 +195,22 @@ internal sealed class WorkItemCreator(
             author.DisplayName,
             Notice: "A work item of yours with the same type, title and key already exists, so none was created. It was left as it is; "
                 + "pass a new --key to create another.");
+
+    /// <summary>The search found nothing, but a create with this key sent moments ago may still be saved.</summary>
+    private void RefuseWhileUnanswered(string key)
+    {
+        if (UnansweredCreate.SentAt(organizationUrl, key) is { } sentAt && clock.GetUtcNow() < sentAt + UnansweredCreate.SettleTime)
+        {
+            string retryAt = (sentAt + UnansweredCreate.SettleTime).ToString("HH:mm:ss", CultureInfo.InvariantCulture);
+            throw new WriteException(
+                "azureDevOps",
+                "createUnanswered",
+                $"An earlier run sent this work item at {sentAt.ToString("HH:mm:ss", CultureInfo.InvariantCulture)} UTC and got no answer, so Azure DevOps may still be saving it. "
+                    + $"Run the same command again after {retryAt} UTC: it returns that item if it was saved, and creates it otherwise.",
+                ExitCodes.Error,
+                transient: true);
+        }
+    }
 
     /// <summary>The <c>--field</c> values in the type each field has, checked against the project's and the type's fields.</summary>
     internal async Task<IReadOnlyList<FieldValue>> ConvertFieldsAsync(
@@ -394,6 +419,26 @@ internal sealed class WorkItemCreator(
                 $"Azure DevOps refused the work item: {refusal.Message}",
                 ExitCodes.Error,
                 innerException: exception);
+        }
+    }
+
+    /// <summary>
+    /// Saves the item, keeping the record of an unanswered create until Azure DevOps answers: a save or
+    /// a refusal. A timeout, a transient failure or a crash leave it, so the next run waits for the item.
+    /// </summary>
+    private async Task<WorkItem> SaveAnsweredAsync(Func<Task<WorkItem>> save, string key, CancellationToken cancellationToken)
+    {
+        UnansweredCreate.Mark(organizationUrl, key, clock.GetUtcNow());
+        try
+        {
+            WorkItem saved = await SaveAsync(save, cancellationToken);
+            UnansweredCreate.Clear(organizationUrl, key);
+            return saved;
+        }
+        catch (WriteException refused) when (!refused.Transient)
+        {
+            UnansweredCreate.Clear(organizationUrl, key);
+            throw;
         }
     }
 

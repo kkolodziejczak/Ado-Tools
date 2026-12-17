@@ -153,7 +153,7 @@ internal sealed class PullRequestUpdater(IAdoWriteSession session, Uri organizat
             return [];
         }
 
-        string link = (await new WorkItemCreator(session.WorkItemEdits, session.People, session.PullRequests, organizationUrl)
+        string link = (await new WorkItemCreator(session.WorkItemEdits, session.People, session.PullRequests, organizationUrl, TimeProvider.System)
             .PullRequestLinksAsync([pullRequestId], cancellationToken))[0];
         var links = new List<(int, string)>(ids.Count);
         foreach (int id in ids)
