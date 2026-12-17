@@ -750,6 +750,29 @@ public sealed class ApprovalPromptTests : IDisposable
     }
 
     [Fact]
+    public async Task CommentEdit_ShowsWhatChangesLineByLineAndPostsIt()
+    {
+        _session.FakePullRequests.Threads.Add(new GitPullRequestCommentThread
+        {
+            Id = 7,
+            Status = CommentThreadStatus.Active,
+            Comments = [Fabricated.CommentBy(1, "## How to test\n1. Deploy to dev.\n2. Stop the network for 10 seconds.\n3. Check the log.\n\n<!-- ado-write:abc -->")]
+        });
+        string id = await Save("pr", "comment", "update", "42", "--thread", "7", "--comment", "1", "--body", "## How to test\n1. Deploy to dev.\n2. Stop the network for 30 seconds.\n3. Check the log.");
+        var console = new ScriptedConsole(Post);
+
+        await Prompt(console, id);
+
+        string read = console.Screens[1];
+        Assert.Contains("PR 42 · edit comment 1 in thread 7", read);
+        Assert.Contains("  Comment: 4 lines before, 4 after · 1 change\n  \n    ## How to test\n    1. Deploy to dev.\n  - 2. Stop the network for 10 seconds.\n  + 2. Stop the network for 30 seconds.\n    3. Check the log.\n", read);
+        Assert.Contains("· 1 change: 1 line removed, 1 added ·", read);
+        Assert.Equal(
+            [(7, 1, "## How to test\n1. Deploy to dev.\n2. Stop the network for 30 seconds.\n3. Check the log.\n\n<!-- ado-write:abc -->")],
+            _session.FakePullRequests.CommentUpdates);
+    }
+
+    [Fact]
     public async Task CommentResolved_IsPostedAndResolvedWithOneEnter()
     {
         _session.FakePullRequests.KeepsCreated = true;

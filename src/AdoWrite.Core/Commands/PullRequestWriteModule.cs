@@ -41,8 +41,10 @@ public static class PullRequestWriteModule
             ThreadKinds.PullRequestUnresolve,
             resolve: false);
         Command create = CreateCreateCommand(context);
-        var comment = new Command("comment", "Comments of a pull request: start a thread, or reply in one.");
+        Command commentUpdate = CreateCommentUpdateCommand(context);
+        var comment = new Command("comment", "Comments of a pull request: start a thread, reply in one, or edit a comment you wrote.");
         comment.Subcommands.Add(commentCreate);
+        comment.Subcommands.Add(commentUpdate);
         var thread = new Command("thread", "Threads of a pull request: resolve one, or reopen it.");
         thread.Subcommands.Add(resolve);
         thread.Subcommands.Add(unresolve);
@@ -55,6 +57,7 @@ public static class PullRequestWriteModule
         {
             [create] = CreateKinds.PullRequestCreate,
             [commentCreate] = CommentKinds.PullRequestComment,
+            [commentUpdate] = CommentEditKinds.PullRequestCommentUpdate,
             [resolve] = ThreadKinds.PullRequestResolve,
             [unresolve] = ThreadKinds.PullRequestUnresolve,
             [requeue] = ReviewKinds.PullRequestRequeue,
@@ -267,6 +270,30 @@ public static class PullRequestWriteModule
                 cancellationToken);
         });
         return command;
+    }
+
+    private static Command CreateCommentUpdateCommand(WriteCommandContext context)
+    {
+        Argument<string> reference = CreateReferenceArgument();
+        var thread = new Option<int?>("--thread") { Description = "ID of the thread the comment is in, as the pull-request read shows it." };
+        return CommentUpdateCommand.Create(
+            context,
+            CommentEditKinds.PullRequestCommentUpdate,
+            "Replace the text of a pull-request comment you wrote. The window shows what changes, line by line.",
+            reference,
+            [thread],
+            parseResult =>
+            {
+                AdoReference pullRequest = ParsePullRequest(parseResult.GetValue(reference));
+                int threadId = parseResult.GetValue(thread) is > 0 and int id
+                    ? id
+                    : throw WriteException.Rejected("threadRequired", "--thread must name a positive thread ID.");
+                return new CommentEditTarget(
+                    pullRequest,
+                    threadId,
+                    (session, editor, commentId, draft, token) =>
+                        editor.EditPullRequestCommentAsync(session.PullRequests, pullRequest.Id, threadId, commentId, draft, token));
+            });
     }
 
     /// <summary>A reply goes where its thread already is, so it takes no lines, and resolving is 'pr thread resolve' with --body.</summary>

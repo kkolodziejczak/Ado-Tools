@@ -38,6 +38,14 @@ public interface IWorkItemCommentClient
         int workItemId,
         string markdown,
         CancellationToken cancellationToken);
+
+    /// <summary>Replaces the text of one comment with Markdown; Azure DevOps allows it only for the comment's author.</summary>
+    Task<WorkItemComment> UpdateCommentAsync(
+        string project,
+        int workItemId,
+        int commentId,
+        string markdown,
+        CancellationToken cancellationToken);
 }
 
 public sealed record WorkItemTarget(string? Project, IReadOnlyList<WorkItemAttachment> Attachments, string? Title = null);
@@ -162,6 +170,21 @@ public sealed class SdkWorkItemCommentClient(WorkItemTrackingHttpClient client) 
             new CommentCreate { Text = markdown },
             project,
             workItemId,
+            CommentFormat.Markdown,
+            userState: null,
+            cancellationToken));
+
+    public async Task<WorkItemComment> UpdateCommentAsync(
+        string project,
+        int workItemId,
+        int commentId,
+        string markdown,
+        CancellationToken cancellationToken) =>
+        Map(await client.UpdateWorkItemCommentAsync(
+            new CommentUpdate { Text = markdown },
+            project,
+            workItemId,
+            commentId,
             CommentFormat.Markdown,
             userState: null,
             cancellationToken));

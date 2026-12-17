@@ -153,7 +153,7 @@ public static class ApprovalScreen
         lines.Add(new(string.Empty));
 
         // Repeated next to the keys, so a text longer than the window can't scroll it out of sight.
-        string destination = preview is { } where && ApprovalPreview.Destination(where) is { } branches ? $" · {branches}" : string.Empty;
+        string destination = preview is { } where && (ApprovalPreview.Destination(where) ?? ApprovalPreview.EditSummary(where)) is { } detail ? $" · {detail}" : string.Empty;
         lines.Add(new($"{Describe(request, preview)}{destination} · {request.Organization}", ScreenTone.Dim));
         lines.AddRange(stage switch
         {
@@ -272,6 +272,8 @@ public static class ApprovalScreen
             ReviewKinds.PullRequestRequeue => $"PR {target} · requeue builds",
             CreateKinds.PullRequestCreate => "New pull request",
             CommentKinds.WorkItemComment => $"Work item {target} · comment",
+            CommentEditKinds.PullRequestCommentUpdate => $"PR {target} · edit comment {request.Option("--comment")} in thread {request.Option("--thread")}",
+            CommentEditKinds.WorkItemCommentUpdate => $"Work item {target} · edit comment {request.Option("--comment")}",
             WorkItemKinds.WorkItemCreate => $"New work item · {request.Option("--type")}",
             WorkItemKinds.WorkItemUpdate => $"Work item {target} · state {request.Option("--state")}",
             _ => request.Kind

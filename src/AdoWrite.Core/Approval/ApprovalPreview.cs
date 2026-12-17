@@ -81,6 +81,12 @@ public static class ApprovalPreview
                 lines.Add(new($"Build {String(result, "name")} (evaluation {evaluation}, build {Int(result, "buildId") ?? "none yet"}, {String(result, "status")}): {String(result, "outcome")}"));
             }
 
+            if (String(result, "previousText") is { } previousText)
+            {
+                AddEdit(lines, previousText, String(result, "text") ?? string.Empty);
+                continue;
+            }
+
             AddComment(lines, comment);
             if (String(result, "description") is { } description)
             {
@@ -258,6 +264,27 @@ public static class ApprovalPreview
             lines.AddRange(CommentLines(text).Select(line => new ScreenLine(line)));
         }
     }
+
+    /// <summary>
+    /// An edited text as the lines it takes out and puts in, with its size first. The hidden marker,
+    /// which an edit keeps, is left out of both.
+    /// </summary>
+    private static void AddEdit(List<ScreenLine> lines, string before, string after)
+    {
+        TextDiff diff = EditOf(before, after);
+        lines.Add(new(diff.Size("Comment")));
+        lines.Add(new(string.Empty));
+        lines.AddRange(diff.Lines());
+    }
+
+    private static TextDiff EditOf(string before, string after) =>
+        TextDiff.Of(string.Join('\n', CommentLines(before)).TrimEnd(), string.Join('\n', CommentLines(after)).TrimEnd());
+
+    /// <summary>What an edit changes, for the line next to the code: <c>2 changes: 1 line removed, 2 added</c>; null for other writes.</summary>
+    public static string? EditSummary(JsonElement envelope) =>
+        Results(envelope).FirstOrDefault(result => String(result, "previousText") is not null) is { ValueKind: JsonValueKind.Object } edited
+            ? EditOf(String(edited, "previousText")!, String(edited, "text") ?? string.Empty).Summary
+            : null;
 
     /// <summary>
     /// The comment's lines without its hidden duplicate marker, which ado-write adds itself: a body that

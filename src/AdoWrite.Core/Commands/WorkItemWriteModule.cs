@@ -27,8 +27,10 @@ public static class WorkItemWriteModule
         Command create = CreateCreateCommand(context);
         Command update = CreateUpdateCommand(context);
         Command commentCreate = CreateCommentCommand(context);
-        var comment = new Command("comment", "Comments in a work item's discussion.");
+        Command commentUpdate = CreateCommentUpdateCommand(context);
+        var comment = new Command("comment", "Comments in a work item's discussion: add one, or edit one you wrote.");
         comment.Subcommands.Add(commentCreate);
+        comment.Subcommands.Add(commentUpdate);
         target.Subcommands.Add(create);
         target.Subcommands.Add(update);
         target.Subcommands.Add(comment);
@@ -36,7 +38,8 @@ public static class WorkItemWriteModule
         {
             [create] = WorkItemKinds.WorkItemCreate,
             [update] = WorkItemKinds.WorkItemUpdate,
-            [commentCreate] = CommentKinds.WorkItemComment
+            [commentCreate] = CommentKinds.WorkItemComment,
+            [commentUpdate] = CommentEditKinds.WorkItemCommentUpdate
         };
         context.AddBatchOption(kinds.Keys);
         return kinds;
@@ -229,6 +232,25 @@ public static class WorkItemWriteModule
         ?? throw WriteException.Rejected("invalidPullRequestId", "--pr must be a positive pull-request ID or an Azure DevOps pull-request URL.");
 
     private static string? Clean(string? value) => string.IsNullOrWhiteSpace(value) ? null : value.Trim();
+
+    private static Command CreateCommentUpdateCommand(WriteCommandContext context)
+    {
+        Argument<string> reference = CreateReferenceArgument();
+        return CommentUpdateCommand.Create(
+            context,
+            CommentEditKinds.WorkItemCommentUpdate,
+            "Replace the text of a work-item comment you wrote. The window shows what changes, line by line.",
+            reference,
+            [],
+            parseResult =>
+            {
+                AdoReference workItem = ParseReference(parseResult.GetValue(reference));
+                return new CommentEditTarget(
+                    workItem,
+                    null,
+                    (session, editor, commentId, draft, token) => editor.EditWorkItemCommentAsync(session.WorkItems, workItem.Id, commentId, draft, token));
+            });
+    }
 
     private static Command CreateCommentCommand(WriteCommandContext context)
     {

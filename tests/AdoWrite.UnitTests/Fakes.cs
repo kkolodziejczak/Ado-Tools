@@ -276,6 +276,19 @@ internal sealed class FakePullRequestCommentClient : IPullRequestCommentClient
             return Task.FromResult(thread);
         }
     }
+
+    public List<(int ThreadId, int CommentId, string Content)> CommentUpdates { get; } = [];
+
+    public Task<Comment> UpdateCommentAsync(PullRequestLocation location, int threadId, int commentId, string content, CancellationToken cancellationToken)
+    {
+        lock (Threads)
+        {
+            CommentUpdates.Add((threadId, commentId, content));
+            Comment comment = Threads.Single(thread => thread.Id == threadId).Comments.Single(candidate => candidate.Id == commentId);
+            comment.Content = content;
+            return Task.FromResult(comment);
+        }
+    }
 }
 
 internal sealed class FakeWorkItemCommentClient : IWorkItemCommentClient
@@ -355,6 +368,19 @@ internal sealed class FakeWorkItemCommentClient : IWorkItemCommentClient
         }
 
         return Task.FromResult(created);
+    }
+
+    public List<(int WorkItemId, int CommentId, string Markdown)> CommentUpdates { get; } = [];
+
+    public Task<WorkItemComment> UpdateCommentAsync(string project, int workItemId, int commentId, string markdown, CancellationToken cancellationToken)
+    {
+        lock (Comments)
+        {
+            CommentUpdates.Add((workItemId, commentId, markdown));
+            int index = Comments.FindIndex(comment => comment.Id == commentId);
+            Comments[index] = Comments[index] with { Text = markdown };
+            return Task.FromResult(Comments[index]);
+        }
     }
 }
 

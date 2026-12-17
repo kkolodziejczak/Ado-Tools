@@ -338,6 +338,8 @@ internal sealed class WriteCommandContext(
     private static string ScopesFor(string kind) => kind switch
     {
         CommentKinds.WorkItemComment => "Work Items (Read & write), plus Identity (Read) to mention people by mail address",
+        CommentEditKinds.WorkItemCommentUpdate => "Work Items (Read & write)",
+        CommentEditKinds.PullRequestCommentUpdate => "Code (Read & write)",
         CommentKinds.PullRequestComment or CommentKinds.PullRequestReply => "Code (Read & write), plus Identity (Read) to mention people by mail address",
         ReviewKinds.PullRequestRequeue or ReviewKinds.PullRequestVote => "Code (Read & write)",
         CreateKinds.PullRequestCreate => "Code (Read & write), plus Identity (Read) to add reviewers by mail address",

@@ -37,12 +37,14 @@ public sealed class ApprovalRules
     public static IReadOnlyDictionary<string, IReadOnlyList<string>> Commands { get; } = new Dictionary<string, IReadOnlyList<string>>(StringComparer.Ordinal)
     {
         ["pr comment create"] = [CommentKinds.PullRequestComment, CommentKinds.PullRequestReply],
+        ["pr comment update"] = [CommentEditKinds.PullRequestCommentUpdate],
         ["pr create"] = [CreateKinds.PullRequestCreate],
         ["pr requeue"] = [ReviewKinds.PullRequestRequeue],
         ["pr thread resolve"] = [ThreadKinds.PullRequestResolve],
         ["pr thread unresolve"] = [ThreadKinds.PullRequestUnresolve],
         ["pr vote"] = [ReviewKinds.PullRequestVote],
         ["work-item comment create"] = [CommentKinds.WorkItemComment],
+        ["work-item comment update"] = [CommentEditKinds.WorkItemCommentUpdate],
         ["work-item create"] = [WorkItemKinds.WorkItemCreate],
         ["work-item update"] = [WorkItemKinds.WorkItemUpdate]
     };
