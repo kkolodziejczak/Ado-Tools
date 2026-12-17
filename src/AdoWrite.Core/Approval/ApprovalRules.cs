@@ -1,4 +1,5 @@
 using AdoWrite.Comments;
+using AdoWrite.Pipelines;
 using AdoWrite.Reviews;
 using AdoWrite.WorkItems;
 
@@ -50,7 +51,11 @@ public sealed class ApprovalRules
         ["work-item comment create"] = [CommentKinds.WorkItemComment],
         ["work-item comment update"] = [CommentEditKinds.WorkItemCommentUpdate],
         ["work-item create"] = [WorkItemKinds.WorkItemCreate],
-        ["work-item update"] = [WorkItemKinds.WorkItemUpdate]
+        ["work-item update"] = [WorkItemKinds.WorkItemUpdate],
+        ["pipeline run create"] = [PipelineKinds.RunCreate],
+        ["pipeline run cancel"] = [PipelineKinds.RunCancel],
+        ["pipeline stage approve"] = [PipelineKinds.StageApprove],
+        ["pipeline stage reject"] = [PipelineKinds.StageReject]
     };
 
     /// <summary>Names of the commands before they were named resource first, with their new names.</summary>

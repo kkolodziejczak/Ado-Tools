@@ -5,11 +5,11 @@ param(
     [string]$PackagePath,
 
     [Parameter(Mandatory)]
-    [ValidateSet('ado-read', 'ado-read-pr', 'ado-read-work-item', 'ado-read-wiki', 'ado-read-sprint', 'ado-read-pipeline', 'ado-write', 'ado-write-pr', 'ado-write-work-item')]
+    [ValidateSet('ado-read', 'ado-read-pr', 'ado-read-work-item', 'ado-read-wiki', 'ado-read-sprint', 'ado-read-pipeline', 'ado-write', 'ado-write-pr', 'ado-write-work-item', 'ado-write-pipeline')]
     [string]$PackageId,
 
     [Parameter(Mandatory)]
-    [ValidateSet('ado-read', 'ado-read-pr', 'ado-read-work-item', 'ado-read-wiki', 'ado-read-sprint', 'ado-read-pipeline', 'ado-write', 'ado-write-pr', 'ado-write-work-item')]
+    [ValidateSet('ado-read', 'ado-read-pr', 'ado-read-work-item', 'ado-read-wiki', 'ado-read-sprint', 'ado-read-pipeline', 'ado-write', 'ado-write-pr', 'ado-write-work-item', 'ado-write-pipeline')]
     [string]$CommandName,
 
     [string]$PackageVersion = '1.0.0'
@@ -53,7 +53,7 @@ $toolContracts = @{
     }
     'ado-write' = @{
         Command = 'ado-write'
-        Commands = @('config', 'auth', 'pr', 'work-item', 'approval', 'batch')
+        Commands = @('config', 'auth', 'pr', 'work-item', 'pipeline', 'approval', 'batch')
         Foreign = @('privacy', 'show')
         InvalidTarget = @('pr', 'comment', 'create', '0', '--body', 'Question', '--agent', 'Smoke Agent')
         InvalidTargetCode = 'invalidPullRequestId'
@@ -71,6 +71,13 @@ $toolContracts = @{
         Foreign = @('thread', 'resolve', '1')
         InvalidTarget = @('comment', 'create', '0', '--body', 'Question', '--agent', 'Smoke Agent')
         InvalidTargetCode = 'invalidWorkItemId'
+    }
+    'ado-write-pipeline' = @{
+        Command = 'ado-write-pipeline'
+        Commands = @('config', 'auth', 'run', 'stage', 'approval', 'batch')
+        Foreign = @('comment', 'create', '1')
+        InvalidTarget = @('run', 'cancel', '0')
+        InvalidTargetCode = 'invalidBuildId'
     }
 }
 

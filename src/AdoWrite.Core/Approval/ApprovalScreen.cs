@@ -2,6 +2,7 @@ using System.Globalization;
 using System.Text;
 using System.Text.Json;
 using AdoWrite.Comments;
+using AdoWrite.Pipelines;
 using AdoWrite.Reviews;
 using AdoWrite.WorkItems;
 
@@ -280,6 +281,10 @@ public static class ApprovalScreen
             CommentEditKinds.PullRequestCommentUpdate => $"PR {target} · edit comment {request.Option("--comment")} in thread {request.Option("--thread")}",
             CommentEditKinds.WorkItemCommentUpdate => $"Work item {target} · edit comment {request.Option("--comment")}",
             WorkItemKinds.WorkItemCreate => $"New work item · {request.Option("--type")}",
+            PipelineKinds.RunCreate => $"Pipeline {target} · start a run on {request.Option("--branch")}",
+            PipelineKinds.RunCancel => $"Run {target} · cancel",
+            PipelineKinds.StageApprove => $"Run {target} · approve stage {request.Option("--stage")}",
+            PipelineKinds.StageReject => $"Run {target} · reject stage {request.Option("--stage")}",
             WorkItemKinds.WorkItemUpdate => $"Work item {target} · update" + (request.Option("--state") is { } state ? $", state {state}" : string.Empty),
             _ => request.Kind
         };
@@ -328,7 +333,7 @@ public static class ApprovalScreen
     private static string? ResolvedId(JsonElement envelope) =>
         envelope.TryGetProperty("results", out JsonElement results) && results.ValueKind == JsonValueKind.Array
             ? results.EnumerateArray()
-                .Select(result => (result.TryGetProperty("targetId", out JsonElement id) || result.TryGetProperty("pullRequestId", out id) || result.TryGetProperty("workItemId", out id))
+                .Select(result => (result.TryGetProperty("targetId", out JsonElement id) || result.TryGetProperty("pullRequestId", out id) || result.TryGetProperty("workItemId", out id) || result.TryGetProperty("runId", out id))
                     && id.ValueKind == JsonValueKind.Number
                     ? id.GetRawText()
                     : null)

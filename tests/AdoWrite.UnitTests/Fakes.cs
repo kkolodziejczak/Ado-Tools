@@ -693,6 +693,10 @@ internal sealed class FakeWriteSession : IAdoWriteSession
 
     public FakePullRequestUpdateClient FakeUpdates { get; }
 
+    public FakePipelineClient FakePipelines { get; } = new();
+
+    public IPipelineWriteClient Pipelines => FakePipelines;
+
     public IPullRequestUpdateClient PullRequestUpdates => FakeUpdates;
 
     public FakeWorkItemEditClient FakeWorkItemEdits { get; } = new();

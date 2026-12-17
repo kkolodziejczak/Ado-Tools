@@ -383,6 +383,12 @@
           "AdoWrite.Core": "[1.0.0, )"
         }
       },
+      "ado-write-pipeline": {
+        "type": "Project",
+        "dependencies": {
+          "AdoWrite.Core": "[1.0.0, )"
+        }
+      },
       "ado-write-pr": {
         "type": "Project",
         "dependencies": {

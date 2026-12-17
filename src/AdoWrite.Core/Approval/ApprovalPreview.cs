@@ -55,6 +55,12 @@ public static class ApprovalPreview
             }
 
             AddChanges(lines, result);
+            if (String(result, "pipeline") is not null)
+            {
+                AddPipeline(lines, result);
+                continue;
+            }
+
             if (String(result, "sourceCommitId") is not null || (String(result, "previousStatus") is not null && Int(result, "threadId") is null))
             {
                 AddLifecycle(lines, result);
@@ -128,6 +134,35 @@ public static class ApprovalPreview
                 ? new([new($"{field}: "), new(String(change, "after") ?? string.Empty, ScreenTone.After)])
                 : Change(field, String(change, "before"), String(change, "after")));
         }
+    }
+
+    /// <summary>A pipeline run started or cancelled, or a stage approval: the pipeline, run, branch, stage and what changes.</summary>
+    private static void AddPipeline(List<ScreenLine> lines, JsonElement result)
+    {
+        lines.Add(new($"Pipeline: {String(result, "pipeline")} · project {String(result, "project")}" + (Int(result, "runId") is { } run ? $" · run {run}" : string.Empty)));
+        lines.Add(new($"Branch: {Branch(String(result, "branch"))}"));
+        if (result.TryGetProperty("parameters", out JsonElement parameters) && parameters.ValueKind == JsonValueKind.Object)
+        {
+            foreach (JsonProperty parameter in parameters.EnumerateObject())
+            {
+                lines.Add(new([new($"Parameter {parameter.Name}: "), new(parameter.Value.GetString() ?? string.Empty, ScreenTone.After)]));
+            }
+        }
+
+        if (String(result, "stage") is { } stage)
+        {
+            lines.Add(new($"Stage: {stage}"));
+            AddList(lines, "Approvers", result, "approvers", approver => approver.GetString());
+            AddText(lines, "Instructions", result, "instructions");
+            lines.Add(Change("Approval", String(result, "previousStatus"), String(result, "status")));
+            AddText(lines, "Comment", result, "comment");
+        }
+        else if (String(result, "previousStatus") is { } previous)
+        {
+            lines.Add(Change("Run", previous, String(result, "status")));
+        }
+
+        AddText(lines, "Note", result, "notice");
     }
 
     /// <summary>A merge, abandon or reactivation: the status change, the branches, and for a merge how it merges and the reviews.</summary>

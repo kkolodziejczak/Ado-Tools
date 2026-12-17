@@ -11,6 +11,6 @@ var application = new ToolComposition(
     TimeProvider.System,
     toolKind: ToolKind.Write).CreateUmbrella(
     "ado-write",
-    [PullRequestWriteModule.Definition, WorkItemWriteModule.Definition, ApprovalModule.Definition, BatchModule.Definition]);
+    [PullRequestWriteModule.Definition, WorkItemWriteModule.Definition, PipelineWriteModule.Definition, ApprovalModule.Definition, BatchModule.Definition]);
 
 return await application.InvokeAsync(args, CancellationToken.None);

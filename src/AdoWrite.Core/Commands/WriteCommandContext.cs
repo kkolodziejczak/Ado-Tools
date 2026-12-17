@@ -9,6 +9,7 @@ using AdoRead.Output;
 using AdoWrite.Approval;
 using AdoWrite.AzureDevOps;
 using AdoWrite.Comments;
+using AdoWrite.Pipelines;
 using AdoWrite.Reviews;
 using AdoWrite.WorkItems;
 
@@ -348,6 +349,7 @@ internal sealed class WriteCommandContext(
         ThreadKinds.PullRequestResolve or ThreadKinds.PullRequestUnresolve => "Code (Read & write), plus Identity (Read) to mention people by mail address",
         WorkItemKinds.WorkItemCreate => "Work Items (Read & write), plus Identity (Read) to assign people by mail address and Code (Read) to link pull requests",
         WorkItemKinds.WorkItemUpdate => "Work Items (Read & write)",
+        PipelineKinds.RunCreate or PipelineKinds.RunCancel or PipelineKinds.StageApprove or PipelineKinds.StageReject => "Build (Read & execute)",
         _ => throw new ArgumentOutOfRangeException(nameof(kind), kind, "Unknown write command.")
     };
 

@@ -10,6 +10,7 @@
   <Project Path="src/AdoWrite.Cli/AdoWrite.Cli.csproj" />
   <Project Path="src/AdoWrite.PullRequests.Cli/AdoWrite.PullRequests.Cli.csproj" />
   <Project Path="src/AdoWrite.WorkItems.Cli/AdoWrite.WorkItems.Cli.csproj" />
+  <Project Path="src/AdoWrite.Pipelines.Cli/AdoWrite.Pipelines.Cli.csproj" />
   <Project Path="tests/AdoRead.FakeHost/AdoRead.FakeHost.csproj" />
   <Project Path="tests/AdoRead.UnitTests/AdoRead.UnitTests.csproj" />
   <Project Path="tests/AdoRead.IntegrationTests/AdoRead.IntegrationTests.csproj" />

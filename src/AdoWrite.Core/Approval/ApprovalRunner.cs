@@ -87,7 +87,8 @@ public sealed class ApprovalRunner(
                 "ado-write",
                 [
                     PullRequestWriteModule.Create(sessionFactory, approval),
-                    WorkItemWriteModule.Create(sessionFactory, approval)
+                    WorkItemWriteModule.Create(sessionFactory, approval),
+                    PipelineWriteModule.Create(sessionFactory, approval)
                 ]);
         // The window's own options come first, so no saved argument, even one left waiting for a value, can take them.
         string[] arguments = [.. request.Command, .. preview ? ["--dry-run"] : Array.Empty<string>(), "--compact", .. request.Arguments];

@@ -792,6 +792,22 @@ public sealed class ApprovalPromptTests : IDisposable
     }
 
     [Fact]
+    public async Task StageApproval_ShowsTheRunStageApproversAndInstructionsThenApproves()
+    {
+        string id = await Save("pipeline", "stage", "approve", "9002", "--stage", "Deploy to test", "--body", "Dev is green.", "--project", Fabricated.Project);
+        var console = new ScriptedConsole(Post);
+
+        await Prompt(console, id);
+
+        string read = console.Screens[1];
+        Assert.Contains("Run 9002 · approve stage Deploy to test", read);
+        Assert.Contains($"  Pipeline: Deploy Web · project {Fabricated.Project} · run 9002\n  Branch: main\n  Stage: Deploy to test\n"
+            + $"  Approvers: {Fabricated.Author.DisplayName}\n  Instructions: Check the dev smoke tests first.\n  Approval: pending → approved\n  Comment: Dev is green.", read);
+        Assert.Single(_session.FakePipelines.Decisions);
+        Assert.Contains("Done: approved · ", console.LastScreen);
+    }
+
+    [Fact]
     public async Task CommentResolved_IsPostedAndResolvedWithOneEnter()
     {
         _session.FakePullRequests.KeepsCreated = true;
@@ -937,7 +953,7 @@ public sealed class ApprovalPromptTests : IDisposable
     {
         var window = new RecordingWindow();
         int exitCode = await Composition(new StringWriter())
-            .CreateUmbrella("ado-write", [PullRequestWriteModule.Create(_factory, WriteApproval.Required(_pending, window)), WorkItemWriteModule.Create(_factory, WriteApproval.Required(_pending, window))])
+            .CreateUmbrella("ado-write", [PullRequestWriteModule.Create(_factory, WriteApproval.Required(_pending, window)), WorkItemWriteModule.Create(_factory, WriteApproval.Required(_pending, window)), PipelineWriteModule.Create(_factory, WriteApproval.Required(_pending, window))])
             .InvokeAsync([.. args, "--compact"], CancellationToken.None);
         Assert.Equal(ExitCodes.Success, exitCode);
         return window.Id!;

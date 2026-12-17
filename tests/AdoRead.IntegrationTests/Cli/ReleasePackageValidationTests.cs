@@ -42,6 +42,7 @@ public sealed class ReleasePackageValidationTests
         ("AdoWrite.Cli", "ado-write", "ado-write"),
         ("AdoWrite.PullRequests.Cli", "ado-write-pr", "ado-write-pr"),
         ("AdoWrite.WorkItems.Cli", "ado-write-work-item", "ado-write-work-item"),
+        ("AdoWrite.Pipelines.Cli", "ado-write-pipeline", "ado-write-pipeline"),
     ];
 
     [Fact]

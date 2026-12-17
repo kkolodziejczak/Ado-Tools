@@ -30,6 +30,7 @@ public sealed partial class AgentInstructionsTests
         ["ado-write"] = "AdoWrite.Cli",
         ["ado-write-pr"] = "AdoWrite.PullRequests.Cli",
         ["ado-write-work-item"] = "AdoWrite.WorkItems.Cli",
+        ["ado-write-pipeline"] = "AdoWrite.Pipelines.Cli",
     };
 
     private static readonly HashSet<string> FileExtensions = new(["com", "md", "json", "ps1", "cs", "yml"], StringComparer.Ordinal);
