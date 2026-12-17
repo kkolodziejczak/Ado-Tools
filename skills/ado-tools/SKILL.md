@@ -18,8 +18,8 @@ The user decides what you may do in Azure DevOps by choosing which tools to inst
 | `ado-read pipeline run list --pr <url>` | `ado-read-pipeline run list --pr <url>` |
 | `ado-read sprint show` | `ado-read-sprint show` |
 | `ado-read wiki page show <url>` | `ado-read-wiki page show <url>` |
-| `ado-write pr reply 412 --thread 7 --body <text>` | `ado-write-pr reply 412 --thread 7 --body <text>` |
-| `ado-write work-item comment 12345 --body <text>` | `ado-write-work-item comment 12345 --body <text>` |
+| `ado-write pr comment create 412 --thread 7 --body <text>` | `ado-write-pr comment create 412 --thread 7 --body <text>` |
+| `ado-write work-item comment create 12345 --body <text>` | `ado-write-work-item comment create 12345 --body <text>` |
 
 Every read tool also has `project list` and `team list`. The examples below use the umbrella form.
 
@@ -77,11 +77,11 @@ Errors you cannot fix yourself: `configurationNotFound` (the user runs `auth log
 2. The tool never returns file contents. Read the change in the local clone: `git fetch`, then `git diff <targetCommitId>...<sourceCommitId>`. For a thread, open `filePath` at `startLine`–`endLine`. `isPossiblyOutdated` only says the lines may have moved.
 3. For the requirement behind it: `ado-read work-item show <workItems[].id> --compact` (needs the work-item tool).
 4. Give the user your findings. Post only what they ask for:
-   - answer a thread: `ado-write pr reply <id-or-url> --thread <threads[].id> --body-file <file> --agent "<you>"`
-   - a new comment on lines: `ado-write pr comment <id-or-url> --file </path/in/repo> --line <n> --end-line <m> --body-file <file> --agent "<you>"`
+   - answer a thread: `ado-write pr comment create <id-or-url> --thread <threads[].id> --body-file <file> --agent "<you>"`
+   - a new comment on lines: `ado-write pr comment create <id-or-url> --file </path/in/repo> --line <n> --end-line <m> --body-file <file> --agent "<you>"`
    - a general comment: the same without `--file`
    - a note that needs no answer, such as how to test the change: add `--resolved`, which posts the thread already resolved so it does not block the pull request
-   - close a thread that is done: `ado-write pr resolve <id-or-url> --thread <id>` (with `--body` it replies first)
+   - close a thread that is done: `ado-write pr thread resolve <id-or-url> --thread <id>` (with `--body` it replies first)
    - vote: `ado-write pr vote <id-or-url> --vote approve`; it waits for the user's approval like every write
 
 ### Find why a pull-request build failed
@@ -102,7 +102,7 @@ Errors you cannot fix yourself: `configurationNotFound` (the user runs `auth log
 
 1. Find them: `ado-read work-item list --tag <tag> --state <state> --assignee me --compact` (also `--type`, `--area`, `--project`, `--top`; `--assignee none` for unassigned). `page.totalCount` above `page.returnedCount` means there are more than you got.
 2. Read each one: `ado-read work-item show <id> --compact`. Use `description.plainText`, `acceptanceCriteria.plainText`, `comments[]` (`id`, `createdByUniqueName`, `plainText`), `relations[]` and `customFields`.
-3. Tell the user what is missing or unclear. To ask in the work item, when the user wants that: `ado-write work-item comment <id> --body-file <file> --agent "<you>" --mention <mail>`.
+3. Tell the user what is missing or unclear. To ask in the work item, when the user wants that: `ado-write work-item comment create <id> --body-file <file> --agent "<you>" --mention <mail>`.
 4. To pick up the answers later, run step 2 again: the answers are the comments with a higher `id` than the `commentId` your post returned.
 5. To move an item along, when the user asks: `ado-write work-item update <id> --state <state>`. To file a bug or defect found while refining, see "Create a work item or change its state".
 
@@ -122,7 +122,7 @@ Errors you cannot fix yourself: `configurationNotFound` (the user runs `auth log
 
 ### Post a comment
 
-1. Pull request: `ado-write pr comment <id-or-url> --body <text> --agent "<you>"`. Work item: `ado-write work-item comment <id-or-url> --body <text> --agent "<you>"`. Use `--body-file <file>` for more than a line.
+1. Pull request: `ado-write pr comment create <id-or-url> --body <text> --agent "<you>"`. Work item: `ado-write work-item comment create <id-or-url> --body <text> --agent "<you>"`. Use `--body-file <file>` for more than a line.
 2. Not sure about the wording or the target? Run it with `--dry-run` first and show the user `results[0].text`.
 3. `status` is `pendingApproval`: tell the user the comment waits in its approval window. Once they posted it, `ado-read` shows it. When the administrator allows comments, `status` is `success` and `outcome` is `created`, or `duplicate` when the same comment was already there; give the user the `url`.
 
@@ -145,4 +145,4 @@ Only when the user asks for it.
 
 Only when the task needs what the images show: `ado-read work-item show <id> --download-images <new-empty-folder> --compact`. Use only `media.items[]` with `status` `downloaded`, by `localPath`, inside that folder (`media.outputDirectory` is the folder you gave). When `privacy.withheld` lists `images`, nothing is downloaded. `partial` with `mediaIncomplete` means some images are missing: say so. Delete only the folder you created.
 
-For anything else (opening a pull request with `pr create`, reopening a thread with `pr unresolve`, attachments, duplicate keys, watching pull requests with `--activity`), read `<command> --help`.
+For anything else (opening a pull request with `pr create`, reopening a thread with `pr thread unresolve`, attachments, duplicate keys, watching pull requests with `--activity`), read `<command> --help`.

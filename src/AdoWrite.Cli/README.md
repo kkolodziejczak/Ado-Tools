@@ -1,6 +1,6 @@
 # ado-write
 
-Lets an AI agent act in Azure DevOps on your behalf: it can open pull requests, create work items and move them to another state, comment on pull requests and work items, reply in pull-request threads, resolve and reopen them, requeue pull-request builds, and set your vote. With `--agent`, a comment, pull-request description or new work item ends with a visible footer naming the agent and you; without it, no footer is added. Retrying the same command never creates or posts twice. It is the all-in-one write tool of [Ado-Tools](https://github.com/kkolodziejczak/Ado-Tools). By default every write waits until you approve it in a console window of its own, so the agent can't post on its own. Files attached to a work-item comment are added to the work item's Attachments; apart from that and a state change, it never edits or deletes comments, completes pull requests, or changes an existing work item's fields.
+Lets an AI agent act in Azure DevOps on your behalf: it can open pull requests, create work items and move them to another state, comment on pull requests and work items, reply in pull-request threads, resolve and reopen them, requeue pull-request builds, and set your vote. With `--agent`, a comment, pull-request description or new work item ends with a visible footer naming the agent and you; without it, no footer is added. Retrying the same command never creates or posts twice. It is the all-in-one write tool of [Ado-Tools](https://github.com/kkolodziejczak/Ado-Tools). By default every write waits until you approve it in a console window of its own, so the agent can't post on its own. Files attached to a work-item comment create are added to the work item's Attachments; apart from that and a state change, it never edits or deletes comments, completes pull requests, or changes an existing work item's fields.
 
 ## Install
 
@@ -29,7 +29,7 @@ The first `auth login` asks for your organization, saves your personal access to
 | `pr vote` | Sets your vote | [`ado-write-pr`](https://www.nuget.org/packages/ado-write-pr) |
 | `work-item create` | Creates a work item of any type, or returns the one of yours with the same key | [`ado-write-work-item`](https://www.nuget.org/packages/ado-write-work-item) |
 | `work-item update` | Moves a work item to another state | [`ado-write-work-item`](https://www.nuget.org/packages/ado-write-work-item) |
-| `work-item comment` | Comments on a work item | [`ado-write-work-item`](https://www.nuget.org/packages/ado-write-work-item) |
+| `work-item comment create` | Comments on a work item | [`ado-write-work-item`](https://www.nuget.org/packages/ado-write-work-item) |
 | `batch create\|show\|submit` | Collects several writes (`--batch <id>` on each) and approves them in one window | every write tool |
 | `approval open <id>` | The approval window of one write; each write opens its own, so you don't type it | every write tool |
 | `config`, `auth` | Settings and the stored token | every write tool |
@@ -37,8 +37,8 @@ The first `auth login` asks for your organization, saves your personal access to
 Every write command accepts `--dry-run`, which shows what would happen without changing anything.
 
 ```powershell
-ado-write pr comment 412 --body "Is this check still needed?" --agent "Claude Opus 5.5" --compact
-ado-write work-item comment 12345 --body "Which markets does the new limit apply to?" --agent "Claude Opus 5.5" --compact
+ado-write pr comment create 412 --body "Is this check still needed?" --agent "Claude Opus 5.5" --compact
+ado-write work-item comment create 12345 --body "Which markets does the new limit apply to?" --agent "Claude Opus 5.5" --compact
 ado-write work-item create --type Bug --title "Card payment declined twice" --body-file repro.md --agent "Claude Opus 5.5" --compact
 ado-write pr requeue 412 --dry-run --compact
 ado-write pr vote 412 --vote approve --compact

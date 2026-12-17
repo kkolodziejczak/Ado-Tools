@@ -9,8 +9,9 @@ using AdoWrite.Reviews;
 namespace AdoWrite.Commands;
 
 /// <summary>
-/// Pull-request writes: <c>comment</c> opens a new thread, general or attached to lines with
-/// <c>--file</c> and <c>--line</c>; <c>reply</c> continues an existing thread; <c>requeue</c> runs
+/// Pull-request writes, named resource first: <c>comment create</c> opens a new thread, general or
+/// attached to lines with <c>--file</c> and <c>--line</c>, or continues one with <c>--thread</c>;
+/// <c>thread resolve</c> and <c>thread unresolve</c> change a thread's status; <c>requeue</c> runs
 /// expired or named build policies again; <c>vote</c> sets the token owner's vote.
 /// </summary>
 public static class PullRequestWriteModule
@@ -19,13 +20,12 @@ public static class PullRequestWriteModule
 
     public static CommandModule Create(IAdoWriteSessionFactory sessionFactory, WriteApproval approval) => new(
         "pr",
-        "Comment on a pull request or on its lines, reply in one of its threads, requeue its builds, or vote on it.",
+        "Open a pull request, comment on it or its lines, resolve its threads, requeue its builds, or vote on it.",
         (target, names, services) => Configure(target, new WriteCommandContext(services, sessionFactory, approval, names)));
 
     private static IReadOnlyDictionary<Command, string> Configure(Command target, WriteCommandContext context)
     {
-        Command comment = CreateCommentCommand(context);
-        Command reply = CreateReplyCommand(context);
+        Command commentCreate = CreateCommentCommand(context);
         Command requeue = CreateRequeueCommand(context);
         Command vote = CreateVoteCommand(context);
         Command resolve = CreateThreadStatusCommand(
@@ -41,18 +41,20 @@ public static class PullRequestWriteModule
             ThreadKinds.PullRequestUnresolve,
             resolve: false);
         Command create = CreateCreateCommand(context);
+        var comment = new Command("comment", "Comments of a pull request: start a thread, or reply in one.");
+        comment.Subcommands.Add(commentCreate);
+        var thread = new Command("thread", "Threads of a pull request: resolve one, or reopen it.");
+        thread.Subcommands.Add(resolve);
+        thread.Subcommands.Add(unresolve);
         target.Subcommands.Add(create);
         target.Subcommands.Add(comment);
-        target.Subcommands.Add(reply);
-        target.Subcommands.Add(resolve);
-        target.Subcommands.Add(unresolve);
+        target.Subcommands.Add(thread);
         target.Subcommands.Add(requeue);
         target.Subcommands.Add(vote);
         var kinds = new Dictionary<Command, string>
         {
             [create] = CreateKinds.PullRequestCreate,
-            [comment] = CommentKinds.PullRequestComment,
-            [reply] = CommentKinds.PullRequestReply,
+            [commentCreate] = CommentKinds.PullRequestComment,
             [resolve] = ThreadKinds.PullRequestResolve,
             [unresolve] = ThreadKinds.PullRequestUnresolve,
             [requeue] = ReviewKinds.PullRequestRequeue,
@@ -217,75 +219,79 @@ public static class PullRequestWriteModule
         {
             Description = "Resolve the new thread right after posting it, so it does not wait for an answer, for example for notes on how to test."
         };
+        var thread = new Option<int?>("--thread")
+        {
+            Description = "Post in this existing thread instead of starting one, as the pull-request read shows its ID."
+        };
         var options = new CommentOptions();
         var command = new Command(
-            "comment",
-            "Start a new thread on a pull request. With --file and --line it is attached to those lines.");
+            "create",
+            "Start a new thread on a pull request, attached to lines with --file and --line, or reply in an existing thread with --thread.");
         command.Arguments.Add(reference);
+        command.Options.Add(thread);
         command.Options.Add(file);
         command.Options.Add(line);
         command.Options.Add(endLine);
         command.Options.Add(side);
         command.Options.Add(resolved);
         options.AddTo(command);
-        command.SetAction((parseResult, cancellationToken) => context.RunAsync(
-            CommentKinds.PullRequestComment,
-            parseResult,
-            options,
-            () =>
-            {
-                AdoReference pullRequest = ParsePullRequest(parseResult.GetValue(reference));
-                LineSelection? lines = ReadLines(
-                    parseResult.GetValue(file),
-                    parseResult.GetValue(line),
-                    parseResult.GetValue(endLine),
-                    parseResult.GetValue(side));
-                bool resolves = parseResult.GetValue(resolved);
-                return new CommentTarget(
-                    pullRequest,
-                    new CommentQuery(pullRequest.Id),
-                    (session, organizationUrl, draft, token) =>
-                        new PullRequestCommenter(session.PullRequests, session.People, organizationUrl)
-                            .CommentAsync(pullRequest.Id, lines, draft, resolves, token),
-                    resolves);
-            },
-            cancellationToken));
+        command.SetAction((parseResult, cancellationToken) =>
+        {
+            int? threadId = parseResult.GetValue(thread);
+            return context.RunAsync(
+                threadId is null ? CommentKinds.PullRequestComment : CommentKinds.PullRequestReply,
+                parseResult,
+                options,
+                () =>
+                {
+                    AdoReference pullRequest = ParsePullRequest(parseResult.GetValue(reference));
+                    LineSelection? lines = ReadLines(
+                        parseResult.GetValue(file),
+                        parseResult.GetValue(line),
+                        parseResult.GetValue(endLine),
+                        parseResult.GetValue(side));
+                    bool resolves = parseResult.GetValue(resolved);
+                    if (threadId is not null)
+                    {
+                        return ReplyTarget(pullRequest, threadId.Value, lines, resolves);
+                    }
+
+                    return new CommentTarget(
+                        pullRequest,
+                        new CommentQuery(pullRequest.Id),
+                        (session, organizationUrl, draft, token) =>
+                            new PullRequestCommenter(session.PullRequests, session.People, organizationUrl)
+                                .CommentAsync(pullRequest.Id, lines, draft, resolves, token),
+                        resolves);
+                },
+                cancellationToken);
+        });
         return command;
     }
 
-    private static Command CreateReplyCommand(WriteCommandContext context)
+    /// <summary>A reply goes where its thread already is, so it takes no lines, and resolving is 'pr thread resolve' with --body.</summary>
+    private static CommentTarget ReplyTarget(AdoReference pullRequest, int threadId, LineSelection? lines, bool resolves)
     {
-        Argument<string> reference = CreateReferenceArgument();
-        var thread = new Option<int?>("--thread")
+        if (lines is not null || resolves)
         {
-            Description = "ID of the thread to reply in, as the pull-request read shows it."
-        };
-        var options = new CommentOptions();
-        var command = new Command("reply", "Reply in an existing pull-request thread.");
-        command.Arguments.Add(reference);
-        command.Options.Add(thread);
-        options.AddTo(command);
-        command.SetAction((parseResult, cancellationToken) => context.RunAsync(
-            CommentKinds.PullRequestReply,
-            parseResult,
-            options,
-            () =>
-            {
-                AdoReference pullRequest = ParsePullRequest(parseResult.GetValue(reference));
-                int threadId = parseResult.GetValue(thread) is > 0 and int id
-                    ? id
-                    : throw WriteException.Rejected("threadRequired", "--thread must name a positive thread ID.");
-                return new CommentTarget(
-                    pullRequest,
-                    new CommentQuery(pullRequest.Id, threadId),
-                    async (session, organizationUrl, draft, token) => new WriteOutcome<PostedCommentDocument>(
-                    [
-                        await new PullRequestCommenter(session.PullRequests, session.People, organizationUrl)
-                            .ReplyAsync(pullRequest.Id, threadId, draft, token)
-                    ]));
-            },
-            cancellationToken));
-        return command;
+            throw WriteException.Rejected(
+                "conflictingOptions",
+                "--thread posts in an existing thread, which keeps its own lines and status; leave out --file, --line, --end-line, --side and --resolved. To reply and resolve, use 'pr thread resolve' with --body.");
+        }
+
+        if (threadId <= 0)
+        {
+            throw WriteException.Rejected("threadRequired", "--thread must name a positive thread ID.");
+        }
+
+        return new CommentTarget(
+            pullRequest,
+            new CommentQuery(pullRequest.Id, threadId),
+            async (session, organizationUrl, draft, token) => new WriteOutcome<PostedCommentDocument>(
+            [
+                await new PullRequestCommenter(session.PullRequests, session.People, organizationUrl)
+                    .ReplyAsync(pullRequest.Id, threadId, draft, token)
+            ]));
     }
 
     private static Command CreateRequeueCommand(WriteCommandContext context)

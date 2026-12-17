@@ -130,10 +130,10 @@ These post nothing. Use the real pull request and work item from section 1.
 
 | # | Scenario | Command | What to check |
 | --- | --- | --- | --- |
-| W1 | PR comment preview | `ado-write-pr comment <pr-id> --body "Field test, please ignore" --agent "<your agent and model>" --dry-run` | `outcome: "preview"`; `text` has the footer naming the agent and the token owner, followed by the hidden `ado-write` marker |
-| W2 | Line comment preview | `ado-write-pr comment <pr-id> --file <path of a changed file> --line <a changed line> --body "Field test" --agent "<agent>" --dry-run` | `anchor` holds the file and line. A file the PR doesn't change gives `fileNotInPullRequest` |
-| W3 | Reply preview | `ado-write-pr reply <pr-id> --thread <a thread id from R2> --body "Field test" --agent "<agent>" --dry-run` | `outcome: "preview"` |
-| W4 | Work-item comment preview | `ado-write-work-item comment <wi-id> --body "Field test" --agent "<agent>" --dry-run` | `outcome: "preview"` |
+| W1 | PR comment preview | `ado-write-pr comment create <pr-id> --body "Field test, please ignore" --agent "<your agent and model>" --dry-run` | `outcome: "preview"`; `text` has the footer naming the agent and the token owner, followed by the hidden `ado-write` marker |
+| W2 | Line comment preview | `ado-write-pr comment create <pr-id> --file <path of a changed file> --line <a changed line> --body "Field test" --agent "<agent>" --dry-run` | `anchor` holds the file and line. A file the PR doesn't change gives `fileNotInPullRequest` |
+| W3 | Reply preview | `ado-write-pr comment create <pr-id> --thread <a thread id from R2> --body "Field test" --agent "<agent>" --dry-run` | `outcome: "preview"` |
+| W4 | Work-item comment preview | `ado-write-work-item comment create <wi-id> --body "Field test" --agent "<agent>" --dry-run` | `outcome: "preview"` |
 | W5 | Mention preview | W4 plus `--mention <the person's mail address>` | The mention resolves to one identity |
 | W6 | Requeue preview | `ado-write-pr requeue <pr-id> --dry-run` | Every build policy is listed; `outcome` is `preview`, `inProgress` or `notExpired`, matching the portal |
 | W7 | Vote preview | `ado-write-pr vote <pr-id> --vote approve --dry-run` | `previousVote` matches the portal; nothing changes in the portal |
@@ -150,7 +150,7 @@ Each write opens its own approval window and posts when the person types the cod
 | # | Scenario | Command | What to check |
 | --- | --- | --- | --- |
 | X1 | Post and retry | Run W1 without `--dry-run` on the sandbox PR and post it with its code in its window, then run exactly the same command again and post it too | The first window shows the comment's URL; the second post finds it (`duplicate`); one comment in the portal |
-| X2 | Attachment | `ado-write-work-item comment <sandbox-wi> --body "Field test" --agent "<agent>" --attach <a small png>` | The image shows inline in the comment and appears in the work item's Attachments |
+| X2 | Attachment | `ado-write-work-item comment create <sandbox-wi> --body "Field test" --agent "<agent>" --attach <a small png>` | The image shows inline in the comment and appears in the work item's Attachments |
 | X3 | Reply | W3 without `--dry-run`, on X1's thread | The reply appears in that thread |
 | X4 | Requeue | `ado-write-pr requeue <sandbox-pr>` when a build policy is expired | A new build is queued; running builds are left alone |
 | X5 | Vote round trip | `vote --vote wait-for-author`, then `vote --vote none`, each posted with its code in its window | The portal shows each vote; the second run leaves no vote |

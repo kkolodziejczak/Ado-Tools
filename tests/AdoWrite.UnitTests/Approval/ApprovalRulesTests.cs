@@ -64,7 +64,7 @@ public sealed class ApprovalRulesTests : IDisposable
     [Fact]
     public void Rules_NameCommandsAndTheRestFollowTheDefault()
     {
-        ApprovalRules rules = ApprovalRules.Parse(" PR  Vote = Allow ;pr requeue=allow\nwork-item comment=deny\r\n");
+        ApprovalRules rules = ApprovalRules.Parse(" PR  Vote = Allow ;pr requeue=allow\nwork-item comment create=deny\r\n");
 
         Assert.Equal(WriteRule.Allow, rules.For("pullRequestVote"));
         Assert.Equal(WriteRule.Allow, rules.For("pullRequestRequeue"));
@@ -77,10 +77,11 @@ public sealed class ApprovalRulesTests : IDisposable
     [Fact]
     public void Default_AppliesToEveryCommandNoRuleNames()
     {
-        ApprovalRules rules = ApprovalRules.Parse("default=deny;pr comment=ask");
+        ApprovalRules rules = ApprovalRules.Parse("default=deny;pr comment create=ask");
 
         Assert.Equal(WriteRule.Ask, rules.For("pullRequestComment"));
-        Assert.Equal(WriteRule.Deny, rules.For("pullRequestReply"));
+        Assert.Equal(WriteRule.Ask, rules.For("pullRequestReply"));
+        Assert.Equal(WriteRule.Deny, rules.For("pullRequestVote"));
     }
 
     [Theory]
@@ -88,7 +89,7 @@ public sealed class ApprovalRulesTests : IDisposable
     [InlineData("pr vote=maybe", "maybe")]
     [InlineData("pr vote", "pr vote")]
     [InlineData("pr vote=allow;pr vote=deny", "pr vote")]
-    [InlineData("off;pr comment=ask", "off")]
+    [InlineData("off;pr comment create=ask", "off")]
     [InlineData("default=allow;default=ask", "default")]
     [InlineData("pr vote=allow=deny", "pr vote=allow=deny")]
     [InlineData("=allow", "=allow")]
@@ -112,11 +113,31 @@ public sealed class ApprovalRulesTests : IDisposable
         [
             .. root.Subcommands
                 .Where(resource => !setup.Contains(resource.Name))
-                .SelectMany(resource => resource.Subcommands.Select(verb => $"{resource.Name} {verb.Name}"))
+                .SelectMany(resource => Leaves(resource, resource.Name))
                 .Order(StringComparer.Ordinal)
         ];
 
         Assert.Equal(shipped, ApprovalRules.Commands.Keys.Order(StringComparer.Ordinal));
+    }
+
+    /// <summary>The commands that run, named by their path below the tool: <c>pr comment create</c>, not the group <c>pr comment</c>.</summary>
+    private static IEnumerable<string> Leaves(Command command, string path) =>
+        command.Subcommands.Count == 0
+            ? [path]
+            : command.Subcommands.SelectMany(child => Leaves(child, $"{path} {child.Name}"));
+
+    [Theory]
+    [InlineData("pr comment=allow", "pr comment create")]
+    [InlineData("pr reply=deny", "pr comment create")]
+    [InlineData("pr resolve=allow", "pr thread resolve")]
+    [InlineData("pr unresolve=allow", "pr thread unresolve")]
+    [InlineData("work-item comment=allow", "work-item comment create")]
+    public void AnOldCommandName_IsIgnoredAndNamesTheNewOne(string value, string renamed)
+    {
+        ApprovalRules rules = ApprovalRules.Parse(value);
+
+        Assert.Contains($"is now called '{renamed}'", rules.Problem);
+        Assert.All(ApprovalRules.Commands.Values, kinds => Assert.Equal(WriteRule.Ask, rules.For(kinds)));
     }
 
     [Fact]
@@ -131,12 +152,12 @@ public sealed class ApprovalRulesTests : IDisposable
     }
 
     [Theory]
-    [InlineData("pr resolve=allow;pr reply=deny", "resolve")]
-    [InlineData("pr unresolve=allow;pr reply=deny", "unresolve")]
-    [InlineData("pr resolve=deny;pr reply=allow", "resolve")]
+    [InlineData("pr thread resolve=allow;pr comment create=deny", "resolve")]
+    [InlineData("pr thread unresolve=allow;pr comment create=deny", "unresolve")]
+    [InlineData("pr thread resolve=deny;pr comment create=allow", "resolve")]
     public async Task AThreadStatusChangeWithAReply_FollowsTheStricterOfItsRuleAndTheReplyRule(string rules, string verb)
     {
-        int exitCode = await Run(rules, "pr", verb, "42", "--thread", "7", "--body", "Done");
+        int exitCode = await Run(rules, "pr", "thread", verb, "42", "--thread", "7", "--body", "Done");
 
         Assert.Equal(ExitCodes.Error, exitCode);
         Assert.Equal("writeDenied", Envelope().GetProperty("errors")[0].GetProperty("code").GetString());
@@ -144,12 +165,12 @@ public sealed class ApprovalRulesTests : IDisposable
     }
 
     [Theory]
-    [InlineData("pr comment=allow;pr resolve=deny", "'pr resolve' writes, and this 'pr comment' resolves its thread")]
-    [InlineData("pr comment=deny;pr resolve=allow", "'pr comment' writes.")]
+    [InlineData("pr comment create=allow;pr thread resolve=deny", "'pr thread resolve' writes, and this 'pr comment create' resolves its thread")]
+    [InlineData("pr comment create=deny;pr thread resolve=allow", "'pr comment create' writes.")]
     public async Task ACommentPostedResolved_FollowsTheStricterOfTheCommentAndResolveRules(string rules, string named)
     {
-        int exitCode = await Run(rules, "pr", "comment", "42", "--body", "How to test.", "--resolved");
-        await Run("", "pr", "comment", "42", "--body", "Saved.", "--resolved");
+        int exitCode = await Run(rules, "pr", "comment", "create", "42", "--body", "How to test.", "--resolved");
+        await Run("", "pr", "comment", "create", "42", "--body", "Saved.", "--resolved");
         ApprovalRequest request = Assert.IsType<ApprovalRequest>(_window.Claimed.Single());
 
         JsonElement windowResult = await new ApprovalRunner(new FixedConfigurationStore(), _factory, _vault, new FakeTokenOwners(), TimeProvider.System, rules: () => ApprovalRules.Parse(rules))
@@ -164,7 +185,7 @@ public sealed class ApprovalRulesTests : IDisposable
     [Fact]
     public async Task ACommentNotPostedResolved_FollowsOnlyTheCommentRule()
     {
-        int exitCode = await Run("pr comment=allow;pr resolve=deny", "pr", "comment", "42", "--body", "Open question.");
+        int exitCode = await Run("pr comment create=allow;pr thread resolve=deny", "pr", "comment", "create", "42", "--body", "Open question.");
 
         Assert.Equal(ExitCodes.Success, exitCode);
         Assert.Single(_session.FakePullRequests.CreatedThreads);
@@ -173,7 +194,7 @@ public sealed class ApprovalRulesTests : IDisposable
     [Fact]
     public async Task AThreadStatusChangeWithAReply_AsksWhenTheReplyRuleAsks()
     {
-        int exitCode = await Run("pr resolve=allow", "pr", "resolve", "42", "--thread", "7", "--body", "Done");
+        int exitCode = await Run("pr thread resolve=allow", "pr", "thread", "resolve", "42", "--thread", "7", "--body", "Done");
 
         Assert.Equal(ExitCodes.Success, exitCode);
         Assert.Single(_window.Opened);
@@ -195,7 +216,7 @@ public sealed class ApprovalRulesTests : IDisposable
     [Fact]
     public async Task Deny_RefusesWithoutSavingOrPosting()
     {
-        int exitCode = await Run("pr comment=deny", "pr", "comment", "42", "--body", "Denied");
+        int exitCode = await Run("pr comment create=deny", "pr", "comment", "create", "42", "--body", "Denied");
 
         Assert.Equal(ExitCodes.Error, exitCode);
         JsonElement error = Envelope().GetProperty("errors")[0];
@@ -209,7 +230,7 @@ public sealed class ApprovalRulesTests : IDisposable
     [Fact]
     public async Task Deny_StillAllowsADryRun()
     {
-        int exitCode = await Run("pr comment=deny", "pr", "comment", "42", "--body", "Preview", "--dry-run");
+        int exitCode = await Run("pr comment create=deny", "pr", "comment", "create", "42", "--body", "Preview", "--dry-run");
 
         Assert.Equal(ExitCodes.Success, exitCode);
         Assert.Equal("preview", Envelope().GetProperty("results")[0].GetProperty("outcome").GetString());
@@ -218,7 +239,7 @@ public sealed class ApprovalRulesTests : IDisposable
     [Fact]
     public async Task Ask_OpensTheWindow_WhileOtherCommandsAreAllowed()
     {
-        int exitCode = await Run("default=allow;pr comment=ask", "pr", "comment", "42", "--body", "Asks");
+        int exitCode = await Run("default=allow;pr comment create=ask", "pr", "comment", "create", "42", "--body", "Asks");
 
         Assert.Equal(ExitCodes.Success, exitCode);
         Assert.Equal("pendingApproval", Envelope().GetProperty("status").GetString());
@@ -243,10 +264,10 @@ public sealed class ApprovalRulesTests : IDisposable
     [Fact]
     public async Task AWindowRefusesAWriteItsCommandWasDeniedForSinceItWasSaved()
     {
-        await Run("", "pr", "comment", "42", "--body", "Saved before the rule");
+        await Run("", "pr", "comment", "create", "42", "--body", "Saved before the rule");
         ApprovalRequest request = Assert.IsType<ApprovalRequest>(_window.Claimed.Single());
 
-        JsonElement result = await new ApprovalRunner(new FixedConfigurationStore(), _factory, _vault, new FakeTokenOwners(), TimeProvider.System, rules: () => ApprovalRules.Parse("pr comment=deny"))
+        JsonElement result = await new ApprovalRunner(new FixedConfigurationStore(), _factory, _vault, new FakeTokenOwners(), TimeProvider.System, rules: () => ApprovalRules.Parse("pr comment create=deny"))
             .RunAsync(request, preview: false, CancellationToken.None);
 
         Assert.Equal("writeDenied", result.GetProperty("errors")[0].GetProperty("code").GetString());
@@ -254,12 +275,12 @@ public sealed class ApprovalRulesTests : IDisposable
     }
 
     [Theory]
-    [InlineData("pr resolve=allow;pr reply=deny", "'pr reply' writes")]
-    [InlineData("pr resolve=deny", "'pr resolve' writes")]
+    [InlineData("pr thread resolve=allow;pr comment create=deny", "'pr comment create' writes, and this 'pr thread resolve' posts a reply")]
+    [InlineData("pr thread resolve=deny", "'pr thread resolve' writes")]
     public async Task ADenialNamesTheRuleThatDeniedIt(string rules, string named)
     {
-        int exitCode = await Run(rules, "pr", "resolve", "42", "--thread", "7", "--body", "Done");
-        await Run("", "pr", "resolve", "42", "--thread", "7", "--body", "Saved");
+        int exitCode = await Run(rules, "pr", "thread", "resolve", "42", "--thread", "7", "--body", "Done");
+        await Run("", "pr", "thread", "resolve", "42", "--thread", "7", "--body", "Saved");
         ApprovalRequest request = Assert.IsType<ApprovalRequest>(_window.Claimed.Single());
 
         JsonElement windowResult = await new ApprovalRunner(new FixedConfigurationStore(), _factory, _vault, new FakeTokenOwners(), TimeProvider.System, rules: () => ApprovalRules.Parse(rules))
@@ -273,13 +294,13 @@ public sealed class ApprovalRulesTests : IDisposable
     [Fact]
     public async Task AWindowReadsTheRulesAgainBeforeEachRun_SoADenyWhileItIsOpenStopsThePost()
     {
-        await Run("", "pr", "comment", "42", "--body", "Denied while open");
+        await Run("", "pr", "comment", "create", "42", "--body", "Denied while open");
         ApprovalRequest request = Assert.IsType<ApprovalRequest>(_window.Claimed.Single());
         string current = "";
         var runner = new ApprovalRunner(new FixedConfigurationStore(), _factory, _vault, new FakeTokenOwners(), TimeProvider.System, rules: () => ApprovalRules.Parse(current));
 
         JsonElement preview = await runner.RunAsync(request, preview: true, CancellationToken.None);
-        current = "pr comment=deny";
+        current = "pr comment create=deny";
         JsonElement post = await runner.RunAsync(request, preview: false, CancellationToken.None);
 
         Assert.Equal("success", preview.GetProperty("status").GetString());

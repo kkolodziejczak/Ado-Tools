@@ -7,7 +7,7 @@ using Microsoft.TeamFoundation.SourceControl.WebApi;
 namespace AdoWrite.Reviews;
 
 /// <summary>
-/// The result of <c>pr resolve</c> or <c>pr unresolve</c>. <see cref="Outcome"/> is one of
+/// The result of <c>pr thread resolve</c> or <c>pr thread unresolve</c>. <see cref="Outcome"/> is one of
 /// <see cref="ThreadOutcomes"/>; <see cref="Status"/> is the thread's status after the command, and
 /// <see cref="Comment"/> the reply posted first, when <c>--body</c> or <c>--body-file</c> gave one.
 /// <see cref="Thread"/> is the thread whose status the command decided from, and <see cref="ActingAs"/>

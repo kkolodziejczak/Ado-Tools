@@ -66,8 +66,8 @@ public sealed class BatchTests : IDisposable
     {
         string batch = await CreateAsync();
 
-        (int exitCode, JsonElement envelope) = await Run("pr", "comment", "42", "--body", "First note.", "--batch", batch);
-        (_, JsonElement second) = await Run("pr", "reply", "42", "--thread", "7", "--body", "Renamed.", "--batch", batch);
+        (int exitCode, JsonElement envelope) = await Run("pr", "comment", "create", "42", "--body", "First note.", "--batch", batch);
+        (_, JsonElement second) = await Run("pr", "comment", "create", "42", "--thread", "7", "--body", "Renamed.", "--batch", batch);
 
         Assert.Equal(ExitCodes.Success, exitCode);
         Assert.Equal("pullRequestComment", envelope.GetProperty("kind").GetString());
@@ -88,7 +88,7 @@ public sealed class BatchTests : IDisposable
     {
         string batch = await CreateAsync();
 
-        (int exitCode, JsonElement envelope) = await Run("pr", "reply", "42", "--thread", "999", "--body", "Nobody home.", "--batch", batch);
+        (int exitCode, JsonElement envelope) = await Run("pr", "comment", "create", "42", "--thread", "999", "--body", "Nobody home.", "--batch", batch);
 
         Assert.Equal(ExitCodes.NotFound, exitCode);
         Assert.Equal("threadNotFound", envelope.GetProperty("errors")[0].GetProperty("code").GetString());
@@ -102,7 +102,7 @@ public sealed class BatchTests : IDisposable
         _session.FakePullRequests.LookupDelay = TimeSpan.FromSeconds(30);
         using var stop = new CancellationTokenSource(TimeSpan.FromMilliseconds(300));
 
-        (int exitCode, _) = await Run(stop.Token, "pr", "reply", "42", "--thread", "7", "--body", "Stopped.", "--batch", batch);
+        (int exitCode, _) = await Run(stop.Token, "pr", "comment", "create", "42", "--thread", "7", "--body", "Stopped.", "--batch", batch);
 
         _session.FakePullRequests.LookupDelay = TimeSpan.Zero;
         Assert.NotEqual(ExitCodes.Success, exitCode);
@@ -113,9 +113,9 @@ public sealed class BatchTests : IDisposable
     public async Task AWriteStillInItsDryRunWhenTheBatchIsSubmitted_NeverJoinsIt()
     {
         string batch = await CreateAsync();
-        await Run("pr", "comment", "42", "--body", "In time.", "--batch", batch);
+        await Run("pr", "comment", "create", "42", "--body", "In time.", "--batch", batch);
         _session.FakePullRequests.LookupDelay = TimeSpan.FromMilliseconds(600);
-        Task<(int ExitCode, JsonElement Envelope)> late = Run("pr", "comment", "42", "--body", "Too late.", "--batch", batch);
+        Task<(int ExitCode, JsonElement Envelope)> late = Run("pr", "comment", "create", "42", "--body", "Too late.", "--batch", batch);
         await Task.Delay(200);
         _session.FakePullRequests.LookupDelay = TimeSpan.Zero;
 
@@ -141,7 +141,7 @@ public sealed class BatchTests : IDisposable
             }
         };
 
-        (int exitCode, JsonElement envelope) = await Run("pr", "comment", "42", "--body", "Moved.", "--batch", batch);
+        (int exitCode, JsonElement envelope) = await Run("pr", "comment", "create", "42", "--body", "Moved.", "--batch", batch);
 
         Assert.Equal(ExitCodes.Error, exitCode);
         Assert.Equal("pullRequestComment", envelope.GetProperty("kind").GetString());
@@ -154,8 +154,8 @@ public sealed class BatchTests : IDisposable
     public async Task TheWindow_KeepsWhatHappenedAfterEachWrite_AndMarksAWriteBeingSentUncertain()
     {
         string batch = await CreateAsync();
-        await Run("pr", "comment", "42", "--body", "First.", "--batch", batch);
-        await Run("pr", "comment", "42", "--body", "Second.", "--batch", batch);
+        await Run("pr", "comment", "create", "42", "--body", "First.", "--batch", batch);
+        await Run("pr", "comment", "create", "42", "--body", "Second.", "--batch", batch);
         await Run("batch", "submit", batch);
         BatchDocument? whilePosting = null;
         int sessions = 0;
@@ -179,7 +179,7 @@ public sealed class BatchTests : IDisposable
     public async Task ABatchWhoseWindowDied_SaysSo_AndItsUnshownWritesWereNotShown()
     {
         string batch = await CreateAsync();
-        await Run("pr", "comment", "42", "--body", "Never shown.", "--batch", batch);
+        await Run("pr", "comment", "create", "42", "--body", "Never shown.", "--batch", batch);
         await Run("batch", "submit", batch);
         Assert.NotNull(_batches.Claim(batch));
         File.WriteAllText(Path.Combine(_batches.Directory, batch, "claim"), "window:2147483647");
@@ -198,7 +198,7 @@ public sealed class BatchTests : IDisposable
     {
         string batch = await CreateAsync();
 
-        (int exitCode, JsonElement envelope) = await Run(["pr", "comment", "42", "--body", "Note.", "--batch", batch, .. extraAndCode[..^1]]);
+        (int exitCode, JsonElement envelope) = await Run(["pr", "comment", "create", "42", "--body", "Note.", "--batch", batch, .. extraAndCode[..^1]]);
 
         Assert.Equal(ExitCodes.InvalidInputOrConfiguration, exitCode);
         Assert.Equal(extraAndCode[^1], envelope.GetProperty("errors")[0].GetProperty("code").GetString());
@@ -223,7 +223,7 @@ public sealed class BatchTests : IDisposable
     [InlineData("../approvals")]
     public async Task AnUnknownBatch_IsNotFound(string batch)
     {
-        (int exitCode, JsonElement envelope) = await Run("pr", "comment", "42", "--body", "Note.", "--batch", batch);
+        (int exitCode, JsonElement envelope) = await Run("pr", "comment", "create", "42", "--body", "Note.", "--batch", batch);
         (int showExit, _) = await Run("batch", "show", batch);
 
         Assert.Equal(ExitCodes.NotFound, exitCode);
@@ -237,7 +237,7 @@ public sealed class BatchTests : IDisposable
         string batch = await CreateAsync();
         _clock.Now += TimeSpan.FromDays(1) + TimeSpan.FromMinutes(1);
 
-        (int exitCode, JsonElement envelope) = await Run("pr", "comment", "42", "--body", "Late.", "--batch", batch);
+        (int exitCode, JsonElement envelope) = await Run("pr", "comment", "create", "42", "--body", "Late.", "--batch", batch);
         await CreateAsync();
 
         Assert.Equal("batchNotFound", envelope.GetProperty("errors")[0].GetProperty("code").GetString());
@@ -249,11 +249,11 @@ public sealed class BatchTests : IDisposable
     public async Task Submit_OpensOneWindow_AndTheBatchCanNeitherGrowNorBeSubmittedAgain()
     {
         string batch = await CreateAsync();
-        await Run("pr", "comment", "42", "--body", "Note.", "--batch", batch);
+        await Run("pr", "comment", "create", "42", "--body", "Note.", "--batch", batch);
 
         (int exitCode, JsonElement envelope) = await Run("batch", "submit", batch);
         (int again, JsonElement refused) = await Run("batch", "submit", batch);
-        (int added, JsonElement late) = await Run("pr", "comment", "42", "--body", "Late note.", "--batch", batch);
+        (int added, JsonElement late) = await Run("pr", "comment", "create", "42", "--body", "Late note.", "--batch", batch);
 
         Assert.Equal(ExitCodes.Success, exitCode);
         Assert.Equal("pendingApproval", envelope.GetProperty("status").GetString());
@@ -281,7 +281,7 @@ public sealed class BatchTests : IDisposable
     public async Task Submit_WhereNoWindowOpens_WithdrawsTheBatchForGood()
     {
         string batch = await CreateAsync();
-        await Run("pr", "comment", "42", "--body", "Note.", "--batch", batch);
+        await Run("pr", "comment", "create", "42", "--body", "Note.", "--batch", batch);
         _window.Opens = false;
 
         (int exitCode, JsonElement envelope) = await Run("batch", "submit", batch);
@@ -299,9 +299,9 @@ public sealed class BatchTests : IDisposable
     public async Task TheWindow_ShowsEachWriteInTurn_PostsOrSkipsIt_AndTheAgentReadsWhatHappened()
     {
         string batch = await CreateAsync();
-        await Run("pr", "comment", "42", "--body", "Posted note.", "--batch", batch);
-        await Run("pr", "comment", "42", "--body", "Skipped note.", "--batch", batch);
-        await Run("pr", "reply", "42", "--thread", "7", "--body", "Renamed.", "--batch", batch);
+        await Run("pr", "comment", "create", "42", "--body", "Posted note.", "--batch", batch);
+        await Run("pr", "comment", "create", "42", "--body", "Skipped note.", "--batch", batch);
+        await Run("pr", "comment", "create", "42", "--thread", "7", "--body", "Renamed.", "--batch", batch);
         await Run("batch", "submit", batch);
         _session.FakePullRequests.Threads.RemoveAll(thread => thread.Id == 7);
         var console = new ScriptedConsole([.. ApprovalKeys.Post, .. ApprovalKeys.Cancel]);
@@ -331,7 +331,7 @@ public sealed class BatchTests : IDisposable
     public async Task ABatch_OpensInOneWindowOnly_AndNeverAgain()
     {
         string batch = await CreateAsync();
-        await Run("pr", "comment", "42", "--body", "Once.", "--batch", batch);
+        await Run("pr", "comment", "create", "42", "--body", "Once.", "--batch", batch);
         await Run("batch", "submit", batch);
         await Prompt(new ScriptedConsole(ApprovalKeys.Post), batch);
 
@@ -346,7 +346,7 @@ public sealed class BatchTests : IDisposable
     public async Task ASubmittedBatch_NoWindowTookInFiveMinutes_CantBeOpenedLater()
     {
         string batch = await CreateAsync();
-        await Run("pr", "comment", "42", "--body", "Stale.", "--batch", batch);
+        await Run("pr", "comment", "create", "42", "--body", "Stale.", "--batch", batch);
         await Run("batch", "submit", batch);
         _clock.Now += TimeSpan.FromMinutes(6);
 
@@ -361,11 +361,11 @@ public sealed class BatchTests : IDisposable
     public async Task AWriteOfABatch_FollowsTheRulesWhenItIsPosted()
     {
         string batch = await CreateAsync();
-        await Run("pr", "comment", "42", "--body", "Denied later.", "--batch", batch);
+        await Run("pr", "comment", "create", "42", "--body", "Denied later.", "--batch", batch);
         await Run("batch", "submit", batch);
 
         var console = new ScriptedConsole(ApprovalKeys.Post);
-        await new ApprovalPrompt(_pending, Runner(() => ApprovalRules.Parse("pr comment=deny")), console, enterDelaySeconds: 0, codes: () => 47)
+        await new ApprovalPrompt(_pending, Runner(() => ApprovalRules.Parse("pr comment create=deny")), console, enterDelaySeconds: 0, codes: () => 47)
             .RunBatchAsync(_batches, batch, CancellationToken.None);
 
         Assert.Empty(_session.FakePullRequests.CreatedThreads);

@@ -38,7 +38,7 @@ public sealed class PendingWriteTests : IDisposable
     [Fact]
     public async Task Write_OpensAWindowOfItsOwnInsteadOfPosting()
     {
-        int exitCode = await Run("pr", "reply", "42", "--thread", "7", "--body", "Why twice?", "--agent", "Claude Opus 5.5");
+        int exitCode = await Run("pr", "comment", "create", "42", "--thread", "7", "--body", "Why twice?", "--agent", "Claude Opus 5.5");
 
         Assert.Equal(ExitCodes.Success, exitCode);
         Assert.Null(_factory.Pat);
@@ -78,7 +78,7 @@ public sealed class PendingWriteTests : IDisposable
         await File.WriteAllBytesAsync(chart, [1, 2, 3]);
         _window.ClaimsOnOpen = false;
 
-        await Run("work-item", "comment", "7", "--body-file", bodyFile, "--attach", chart);
+        await Run("work-item", "comment", "create", "7", "--body-file", bodyFile, "--attach", chart);
         await File.WriteAllTextAsync(bodyFile, "changed");
         await File.WriteAllBytesAsync(chart, [9]);
 
@@ -104,20 +104,20 @@ public sealed class PendingWriteTests : IDisposable
     [Fact]
     public async Task InvalidInput_IsRefusedAtOnceAndSavesNothing()
     {
-        int exitCode = await Run("pr", "reply", "42", "--body", "Q");
+        int exitCode = await Run("pr", "comment", "create", "42", "--thread", "0", "--body", "Q");
 
         Assert.Equal(ExitCodes.InvalidInputOrConfiguration, exitCode);
         Assert.Empty(_window.Opened);
     }
 
     [Theory]
-    [InlineData("pr", "comment", "42", "--body", "Hi")]
-    [InlineData("pr", "resolve", "42", "--thread", "7")]
-    [InlineData("pr", "unresolve", "42", "--thread", "7")]
+    [InlineData("pr", "comment", "create", "42", "--body", "Hi")]
+    [InlineData("pr", "thread", "resolve", "42", "--thread", "7")]
+    [InlineData("pr", "thread", "unresolve", "42", "--thread", "7")]
     [InlineData("pr", "requeue", "42")]
     [InlineData("pr", "vote", "42", "--vote", "approve")]
     [InlineData("pr", "create", "--repository", "Fabricated.Repo", "--project", "Fabricated App", "--source", "feature/x", "--title", "Add x")]
-    [InlineData("work-item", "comment", "7", "--body", "Hi")]
+    [InlineData("work-item", "comment", "create", "7", "--body", "Hi")]
     public async Task EveryWriteWaitsForApproval(params string[] args)
     {
         int exitCode = await Run(args);
@@ -131,7 +131,7 @@ public sealed class PendingWriteTests : IDisposable
     public async Task Runner_PostsTheWriteWithTheSameArguments()
     {
         _window.ClaimsOnOpen = false;
-        await Run("pr", "comment", "42", "--body", "Why twice?");
+        await Run("pr", "comment", "create", "42", "--body", "Why twice?");
         ApprovalRequest request = _pending.Claim(_window.Opened.Single())!;
 
         JsonElement preview = await Runner().RunAsync(request, preview: true, CancellationToken.None);
@@ -161,7 +161,7 @@ public sealed class PendingWriteTests : IDisposable
     public async Task Runner_RefusesWhenTheConfigurationNowPointsToAnotherOrganization()
     {
         _window.ClaimsOnOpen = false;
-        await Run("work-item", "comment", "7", "--body", "Internal note");
+        await Run("work-item", "comment", "create", "7", "--body", "Internal note");
         ApprovalRequest request = _pending.Claim(_window.Opened.Single())!;
         var configuration = new FixedConfigurationStore { Organization = new Uri("https://dev.azure.com/second/") };
 
@@ -176,7 +176,7 @@ public sealed class PendingWriteTests : IDisposable
     public async Task Runner_PostsWithTheConfigurationItChecked_EvenWhenTheFileChangesRightAfter()
     {
         _window.ClaimsOnOpen = false;
-        await Run("work-item", "comment", "7", "--body", "Internal note");
+        await Run("work-item", "comment", "create", "7", "--body", "Internal note");
         ApprovalRequest request = _pending.Claim(_window.Opened.Single())!;
         var second = new Uri("https://dev.azure.com/second/");
         _vault.Write(CredentialAccount.For(second), "second-token");
@@ -218,7 +218,7 @@ public sealed class PendingWriteTests : IDisposable
     public async Task Claim_GivesTheWriteToOneWindowOnly()
     {
         _window.ClaimsOnOpen = false;
-        await Run("pr", "comment", "42", "--body", "Once");
+        await Run("pr", "comment", "create", "42", "--body", "Once");
         string id = _window.Opened.Single();
 
         Assert.NotNull(_pending.Claim(id));
@@ -230,7 +230,7 @@ public sealed class PendingWriteTests : IDisposable
     public async Task Withdraw_DeletesAWriteNoWindowClaimedAndNoWindowCanClaimItAfter()
     {
         _window.ClaimsOnOpen = false;
-        await Run("pr", "comment", "42", "--body", "Too late");
+        await Run("pr", "comment", "create", "42", "--body", "Too late");
         string id = _window.Opened.Single();
 
         Assert.True(_pending.Withdraw(id));
@@ -260,7 +260,7 @@ public sealed class PendingWriteTests : IDisposable
     public async Task Window_WithdrawsTheWriteWhenNoWindowStarts()
     {
         _window.ClaimsOnOpen = false;
-        await Run("pr", "comment", "42", "--body", "x");
+        await Run("pr", "comment", "create", "42", "--body", "x");
         string id = _window.Opened.Single();
 
         bool opened = new ConsoleApprovalWindow(_pending, TimeSpan.FromSeconds(5), (_, _) => [() => false]).Open(id, CancellationToken.None);
@@ -273,7 +273,7 @@ public sealed class PendingWriteTests : IDisposable
     public async Task Window_WithdrawsTheWriteWhenTheStartedWindowNeverClaimsIt()
     {
         _window.ClaimsOnOpen = false;
-        await Run("pr", "comment", "42", "--body", "x");
+        await Run("pr", "comment", "create", "42", "--body", "x");
         string id = _window.Opened.Single();
 
         bool opened = new ConsoleApprovalWindow(_pending, TimeSpan.FromMilliseconds(300), (_, _) => [() => true]).Open(id, CancellationToken.None);
@@ -286,7 +286,7 @@ public sealed class PendingWriteTests : IDisposable
     public async Task Window_ReportsOpenOnceTheStartedWindowClaimsTheWrite()
     {
         _window.ClaimsOnOpen = false;
-        await Run("pr", "comment", "42", "--body", "x");
+        await Run("pr", "comment", "create", "42", "--body", "x");
         string id = _window.Opened.Single();
 
         bool opened = new ConsoleApprovalWindow(_pending, TimeSpan.FromSeconds(5), (_, _) => [() => _pending.Claim(id) is not null]).Open(id, CancellationToken.None);
@@ -299,7 +299,7 @@ public sealed class PendingWriteTests : IDisposable
     public async Task Window_KeepsTheWriteWithAWindowThatClaimedItAlthoughItsLauncherFailed()
     {
         _window.ClaimsOnOpen = false;
-        await Run("pr", "comment", "42", "--body", "x");
+        await Run("pr", "comment", "create", "42", "--body", "x");
         string id = _window.Opened.Single();
 
         // Like an osascript that timed out after Terminal had started the window.
@@ -313,7 +313,7 @@ public sealed class PendingWriteTests : IDisposable
     public async Task Window_TriesTheNextTerminalWhenOneStartsButNeverShowsTheWindow()
     {
         _window.ClaimsOnOpen = false;
-        await Run("pr", "comment", "42", "--body", "x");
+        await Run("pr", "comment", "create", "42", "--body", "x");
         string id = _window.Opened.Single();
         int tried = 0;
 
@@ -331,17 +331,17 @@ public sealed class PendingWriteTests : IDisposable
     public async Task Save_DeletesWritesWhoseWindowClosedWithoutCleaningUpADayAgo()
     {
         _window.ClaimsOnOpen = false;
-        await Run("pr", "comment", "42", "--body", "Abandoned");
+        await Run("pr", "comment", "create", "42", "--body", "Abandoned");
         string abandoned = _window.Opened.Single();
         Assert.NotNull(_pending.Claim(abandoned));
         // As the claim of a window whose process ended.
         File.WriteAllText(Path.Combine(_pending.Directory, abandoned, "claim"), $"window:{int.MaxValue}");
         File.SetLastWriteTimeUtc(Path.Combine(_pending.Directory, abandoned, "claim"), DateTime.UtcNow.AddDays(-2));
-        await Run("pr", "comment", "42", "--body", "Open now");
+        await Run("pr", "comment", "create", "42", "--body", "Open now");
         string open = _window.Opened[1];
         Assert.NotNull(_pending.Claim(open));
 
-        await Run("pr", "comment", "42", "--body", "Next");
+        await Run("pr", "comment", "create", "42", "--body", "Next");
 
         Assert.False(Directory.Exists(Path.Combine(_pending.Directory, abandoned)));
         Assert.True(Directory.Exists(Path.Combine(_pending.Directory, open)));
@@ -351,13 +351,13 @@ public sealed class PendingWriteTests : IDisposable
     public async Task Save_KeepsAWriteWhoseWindowIsStillOpenAfterADay()
     {
         _window.ClaimsOnOpen = false;
-        await Run("pr", "comment", "42", "--body", "Read tomorrow");
+        await Run("pr", "comment", "create", "42", "--body", "Read tomorrow");
         string open = _window.Opened.Single();
         // This test's process is the window.
         Assert.NotNull(_pending.Claim(open));
         File.SetLastWriteTimeUtc(Path.Combine(_pending.Directory, open, "claim"), DateTime.UtcNow.AddDays(-2));
 
-        await Run("pr", "comment", "42", "--body", "Next");
+        await Run("pr", "comment", "create", "42", "--body", "Next");
 
         Assert.True(File.Exists(Path.Combine(_pending.Directory, open, "request.json")));
     }
@@ -369,7 +369,7 @@ public sealed class PendingWriteTests : IDisposable
         Directory.CreateDirectory(stale);
         File.WriteAllText(Path.Combine(stale, "request.json"), "{}");
 
-        await Run("pr", "comment", "42", "--body", "Next");
+        await Run("pr", "comment", "create", "42", "--body", "Next");
 
         Assert.False(Directory.Exists(stale));
     }
@@ -391,7 +391,7 @@ public sealed class PendingWriteTests : IDisposable
     {
         Directory.CreateDirectory(Path.Combine(_pending.Directory, "20261399-999999-0123abcd"));
 
-        int exitCode = await Run("pr", "comment", "42", "--body", "Still saved");
+        int exitCode = await Run("pr", "comment", "create", "42", "--body", "Still saved");
 
         Assert.Equal(ExitCodes.Success, exitCode);
     }
@@ -414,7 +414,7 @@ public sealed class PendingWriteTests : IDisposable
             return;
         }
 
-        await Run("pr", "comment", "42", "--body", "Next");
+        await Run("pr", "comment", "create", "42", "--body", "Next");
 
         Assert.False(Directory.Exists(link));
         Assert.Equal("keep me", File.ReadAllText(Path.Combine(outside, "request.json")));
@@ -424,7 +424,7 @@ public sealed class PendingWriteTests : IDisposable
     public async Task Claim_RefusesAWriteSavedLongerAgoThanAWindowTakesToOpen()
     {
         _window.ClaimsOnOpen = false;
-        await Run("pr", "comment", "42", "--body", "Left behind");
+        await Run("pr", "comment", "create", "42", "--body", "Left behind");
         string id = _window.Opened.Single();
         var later = new PendingWrites(_pending.Directory, new ShiftedTime(TimeSpan.FromMinutes(10)));
 
@@ -436,7 +436,7 @@ public sealed class PendingWriteTests : IDisposable
     public async Task Window_StopsWaitingAndWithdrawsTheWriteWhenTheCommandIsCancelled()
     {
         _window.ClaimsOnOpen = false;
-        await Run("pr", "comment", "42", "--body", "x");
+        await Run("pr", "comment", "create", "42", "--body", "x");
         string id = _window.Opened.Single();
         using var cancelled = new CancellationTokenSource();
         cancelled.Cancel();
@@ -455,7 +455,7 @@ public sealed class PendingWriteTests : IDisposable
         using var cancel = new CancellationTokenSource();
         _window.AfterOpen = cancel.Cancel;
 
-        int exitCode = await Run(cancel.Token, "pr", "comment", "42", "--body", "x");
+        int exitCode = await Run(cancel.Token, "pr", "comment", "create", "42", "--body", "x");
 
         Assert.Equal(ExitCodes.Success, exitCode);
         Assert.Equal("pendingApproval", JsonDocument.Parse(_output.ToString()).RootElement.GetProperty("status").GetString());
@@ -465,7 +465,7 @@ public sealed class PendingWriteTests : IDisposable
     public async Task Withdraw_OfAWriteThatIsGone_SaysNoWindowHasIt()
     {
         _window.ClaimsOnOpen = false;
-        await Run("pr", "comment", "42", "--body", "x");
+        await Run("pr", "comment", "create", "42", "--body", "x");
         string id = _window.Opened.Single();
         Directory.Delete(Path.Combine(_pending.Directory, id), recursive: true);
 
@@ -476,7 +476,7 @@ public sealed class PendingWriteTests : IDisposable
     public async Task Withdraw_ThatCannotDeleteTheRequest_LeavesNothingAWindowCanClaim()
     {
         _window.ClaimsOnOpen = false;
-        await Run("pr", "comment", "42", "--body", "x");
+        await Run("pr", "comment", "create", "42", "--body", "x");
         string id = _window.Opened.Single();
 
         using (File.Open(Path.Combine(_pending.Directory, id, "request.json"), FileMode.Open, FileAccess.Read, FileShare.None))
@@ -496,7 +496,7 @@ public sealed class PendingWriteTests : IDisposable
         string home = ".ado-read-" + Guid.NewGuid().ToString("N");
         var relative = new PendingWrites(Path.Combine(home, "approvals"), TimeProvider.System);
 
-        int exitCode = await Run(WriteApproval.Required(relative, new FakeApprovalWindow(relative)), CancellationToken.None, "pr", "comment", "42", "--body", "x");
+        int exitCode = await Run(WriteApproval.Required(relative, new FakeApprovalWindow(relative)), CancellationToken.None, "pr", "comment", "create", "42", "--body", "x");
 
         Assert.Equal(ExitCodes.Error, exitCode);
         Assert.Contains("approvalSaveFailed", _output.ToString());
@@ -508,7 +508,7 @@ public sealed class PendingWriteTests : IDisposable
     [InlineData("  ")]
     public async Task Save_OfABlankConfigPath_KeepsTheDefaultConfiguration(string config)
     {
-        int exitCode = await Run("pr", "comment", "42", "--body", "x", "--config", config);
+        int exitCode = await Run("pr", "comment", "create", "42", "--body", "x", "--config", config);
 
         Assert.Equal(ExitCodes.Success, exitCode);
         ApprovalRequest request = Assert.IsType<ApprovalRequest>(_window.Claimed.Single());

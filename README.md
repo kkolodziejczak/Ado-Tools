@@ -11,7 +11,7 @@ ado-read pr list --reviewer me --vote none               # pull requests waiting
 ado-read pr show 412                                     # one pull request with every review thread
 ado-read pipeline run list --pr 412 --project Payments   # why its build failed, with test results
 ado-read sprint show                                     # my team's current sprint and its work items
-ado-write pr reply 412 --thread 7 --body "Fixed in the latest push."
+ado-write pr comment create 412 --thread 7 --body "Fixed in the latest push."
 ```
 
 ## Why

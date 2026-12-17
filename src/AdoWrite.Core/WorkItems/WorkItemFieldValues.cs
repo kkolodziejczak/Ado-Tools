@@ -73,7 +73,7 @@ internal static class WorkItemFieldValues
                 ? date.UtcDateTime.ToString("o", CultureInfo.InvariantCulture)
                 : throw Invalid(field, "a date such as 2026-12-31 or 2026-12-31T17:00:00+01:00"),
             FieldType.Guid => Guid.TryParse(value, out Guid id) ? id.ToString() : throw Invalid(field, "a GUID"),
-            FieldType.History => throw WriteException.Rejected("fieldNotSettable", $"{field} is the discussion; add to it with 'work-item comment'."),
+            FieldType.History => throw WriteException.Rejected("fieldNotSettable", $"{field} is the discussion; add to it with 'work-item comment create'."),
             _ => value
         };
         string shown = System.Convert.ToString(converted, CultureInfo.InvariantCulture) ?? value;

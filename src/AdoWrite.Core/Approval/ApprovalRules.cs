@@ -21,7 +21,7 @@ public enum WriteRule
 /// <summary>
 /// The administrator's rule for each write command, read from <see cref="MachineApprovalSetting"/>.
 /// The value lists <c>&lt;command&gt;=&lt;allow|ask|deny&gt;</c> entries, separated by <c>;</c> or new
-/// lines, such as <c>pr vote=allow;work-item comment=deny</c>; <c>default=…</c> covers every command no
+/// lines, such as <c>pr vote=allow;work-item comment create=deny</c>; <c>default=…</c> covers every command no
 /// entry names, and is <c>ask</c> unless set. <c>off</c> on its own means <c>default=allow</c>. A value
 /// with any entry that can't be read is ignored as a whole, so every write asks, and
 /// <see cref="Problem"/> says why.
@@ -30,23 +30,38 @@ public sealed class ApprovalRules
 {
     private const string DefaultName = "default";
 
-    /// <summary>Every write command the tools ship, by the name a rule uses, with the JSON kind it returns.</summary>
-    public static IReadOnlyDictionary<string, string> Commands { get; } = new Dictionary<string, string>(StringComparer.Ordinal)
+    /// <summary>
+    /// Every write command the tools ship, by the name a rule uses, with the JSON kinds it returns:
+    /// <c>pr comment create</c> returns <c>pullRequestReply</c> when it posts in an existing thread.
+    /// </summary>
+    public static IReadOnlyDictionary<string, IReadOnlyList<string>> Commands { get; } = new Dictionary<string, IReadOnlyList<string>>(StringComparer.Ordinal)
     {
-        ["pr comment"] = CommentKinds.PullRequestComment,
-        ["pr create"] = CreateKinds.PullRequestCreate,
-        ["pr reply"] = CommentKinds.PullRequestReply,
-        ["pr requeue"] = ReviewKinds.PullRequestRequeue,
-        ["pr resolve"] = ThreadKinds.PullRequestResolve,
-        ["pr unresolve"] = ThreadKinds.PullRequestUnresolve,
-        ["pr vote"] = ReviewKinds.PullRequestVote,
-        ["work-item comment"] = CommentKinds.WorkItemComment,
-        ["work-item create"] = WorkItemKinds.WorkItemCreate,
-        ["work-item update"] = WorkItemKinds.WorkItemUpdate
+        ["pr comment create"] = [CommentKinds.PullRequestComment, CommentKinds.PullRequestReply],
+        ["pr create"] = [CreateKinds.PullRequestCreate],
+        ["pr requeue"] = [ReviewKinds.PullRequestRequeue],
+        ["pr thread resolve"] = [ThreadKinds.PullRequestResolve],
+        ["pr thread unresolve"] = [ThreadKinds.PullRequestUnresolve],
+        ["pr vote"] = [ReviewKinds.PullRequestVote],
+        ["work-item comment create"] = [CommentKinds.WorkItemComment],
+        ["work-item create"] = [WorkItemKinds.WorkItemCreate],
+        ["work-item update"] = [WorkItemKinds.WorkItemUpdate]
     };
 
-    /// <summary>The name of the write command whose JSON kind is <paramref name="kind"/>, such as <c>pr comment</c>.</summary>
-    public static string CommandOf(string kind) => Commands.Single(command => command.Value == kind).Key;
+    /// <summary>Names of the commands before they were named resource first, with their new names.</summary>
+    private static readonly IReadOnlyDictionary<string, string> Renamed = new Dictionary<string, string>(StringComparer.Ordinal)
+    {
+        ["pr comment"] = "pr comment create",
+        ["pr reply"] = "pr comment create",
+        ["pr resolve"] = "pr thread resolve",
+        ["pr unresolve"] = "pr thread unresolve",
+        ["work-item comment"] = "work-item comment create"
+    };
+
+    /// <summary>Whether <paramref name="kind"/> is the JSON kind of a write command the tools ship.</summary>
+    public static bool IsWriteKind(string kind) => Commands.Values.Any(kinds => kinds.Contains(kind));
+
+    /// <summary>The name of the write command that returns the JSON kind <paramref name="kind"/>, such as <c>pr comment create</c>.</summary>
+    public static string CommandOf(string kind) => Commands.Single(command => command.Value.Contains(kind)).Key;
 
     private readonly IReadOnlyDictionary<string, WriteRule> _byKind;
     private readonly WriteRule _default;
@@ -72,8 +87,8 @@ public sealed class ApprovalRules
 
     /// <summary>
     /// The write commands one write does, its own first: a thread status change that replies
-    /// (<paramref name="postsReply"/>) also does <c>pr reply</c>, and a comment posted resolved
-    /// (<paramref name="resolves"/>) also does <c>pr resolve</c>.
+    /// (<paramref name="postsReply"/>) also posts in its thread, and a comment posted resolved
+    /// (<paramref name="resolves"/>) also does <c>pr thread resolve</c>.
     /// </summary>
     public static IReadOnlyList<string> KindsOf(string kind, bool postsReply, bool resolves) => kind switch
     {
@@ -128,11 +143,15 @@ public sealed class ApprovalRules
 
                 fallback = rule;
             }
-            else if (!Commands.TryGetValue(name, out string? kind))
+            else if (Renamed.TryGetValue(name, out string? renamed))
+            {
+                return Ignored($"'{name}' is now called '{renamed}'.");
+            }
+            else if (!Commands.TryGetValue(name, out IReadOnlyList<string>? kinds))
             {
                 return Ignored($"'{name}' is not a write command. The commands are: {string.Join(", ", Commands.Keys)}.");
             }
-            else if (!byKind.TryAdd(kind, rule))
+            else if (!kinds.All(kind => byKind.TryAdd(kind, rule)))
             {
                 return Ignored($"'{name}' is set twice.");
             }

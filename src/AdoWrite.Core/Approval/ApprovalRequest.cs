@@ -13,7 +13,7 @@ namespace AdoWrite.Approval;
 public sealed record ApprovalRequest(string Id, string Kind, IReadOnlyList<string> Arguments, Uri Organization, DateTimeOffset RequestedAtUtc)
 {
     /// <summary>Only the kinds of <see cref="ApprovalRules.Commands"/> run: a request of any other kind is never shown or posted.</summary>
-    public static bool IsKnownKind(string kind) => ApprovalRules.Commands.Values.Contains(kind);
+    public static bool IsKnownKind(string kind) => ApprovalRules.IsWriteKind(kind);
 
     /// <summary>The command this kind runs, such as <c>pr</c>, <c>comment</c>.</summary>
     [JsonIgnore]

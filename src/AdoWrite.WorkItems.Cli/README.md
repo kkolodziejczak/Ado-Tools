@@ -32,8 +32,8 @@ The first `auth login` asks for your organization, saves your personal access to
 | `config`, `auth` | Settings and the stored token |
 
 ```powershell
-ado-write-work-item comment 12345 --body "Which markets does the new limit apply to?" --agent "Claude Opus 5.5" --mention analyst@example.com --compact
-ado-write-work-item comment 12345 --body-file question.md --agent "Claude Opus 5.5" --dry-run --compact
+ado-write-work-item comment create 12345 --body "Which markets does the new limit apply to?" --agent "Claude Opus 5.5" --mention analyst@example.com --compact
+ado-write-work-item comment create 12345 --body-file question.md --agent "Claude Opus 5.5" --dry-run --compact
 ado-write-work-item create --type Defect --title "Card declined" --parent 12345 --body-file repro.md --agent "Claude Opus 5.5" --compact
 ado-write-work-item update 12346 --state Active --compact
 ```

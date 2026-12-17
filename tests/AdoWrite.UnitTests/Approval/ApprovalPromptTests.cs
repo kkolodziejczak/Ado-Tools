@@ -35,7 +35,7 @@ public sealed class ApprovalPromptTests : IDisposable
     [Fact]
     public async Task Enter_PostsTheWriteOnlyAfterItsDryRunWasShown()
     {
-        string id = await Save("pr", "comment", "42", "--body", "Why twice?", "--agent", "Claude Opus 5.5");
+        string id = await Save("pr", "comment", "create", "42", "--body", "Why twice?", "--agent", "Claude Opus 5.5");
         var console = new ScriptedConsole(Post);
         int postedBeforeEnter = -1;
         console.BeforeKey = index => postedBeforeEnter = index == 0 ? _session.FakePullRequests.CreatedThreads.Count : postedBeforeEnter;
@@ -57,7 +57,7 @@ public sealed class ApprovalPromptTests : IDisposable
     [Fact]
     public async Task EscThenEnter_CancelsAndNothingIsPosted()
     {
-        string id = await Save("work-item", "comment", "7", "--body", "Not this one");
+        string id = await Save("work-item", "comment", "create", "7", "--body", "Not this one");
         var console = new ScriptedConsole(Cancel);
 
         await Prompt(console, id);
@@ -74,7 +74,7 @@ public sealed class ApprovalPromptTests : IDisposable
     [InlineData(ConsoleKey.Spacebar)]
     public async Task NoSingleKey_DecidesTheWrite(ConsoleKey key)
     {
-        string id = await Save("work-item", "comment", "7", "--body", "Not this one");
+        string id = await Save("work-item", "comment", "create", "7", "--body", "Not this one");
         var console = new ScriptedConsole([key, key == ConsoleKey.Escape ? ConsoleKey.Spacebar : ConsoleKey.Escape, ConsoleKey.Spacebar, .. Post]);
 
         await Prompt(console, id);
@@ -85,7 +85,7 @@ public sealed class ApprovalPromptTests : IDisposable
     [Fact]
     public async Task AWrongCode_ClearsTheEntryAndCancelsNothing()
     {
-        string id = await Save("pr", "comment", "42", "--body", "Typed twice");
+        string id = await Save("pr", "comment", "create", "42", "--body", "Typed twice");
         var console = new ScriptedConsole([ConsoleKey.D4, ConsoleKey.D1, ConsoleKey.Enter, .. Post]);
 
         await Prompt(console, id);
@@ -97,7 +97,7 @@ public sealed class ApprovalPromptTests : IDisposable
     [Fact]
     public async Task Backspace_CorrectsATypedDigit()
     {
-        string id = await Save("pr", "comment", "42", "--body", "Corrected");
+        string id = await Save("pr", "comment", "create", "42", "--body", "Corrected");
         var console = new ScriptedConsole(ConsoleKey.D4, ConsoleKey.D1, ConsoleKey.Backspace, ConsoleKey.NumPad7, ConsoleKey.Enter);
 
         await Prompt(console, id);
@@ -108,7 +108,7 @@ public sealed class ApprovalPromptTests : IDisposable
     [Fact]
     public async Task TheCode_IsShownInLargeDigitsAndNamedInTheKeys()
     {
-        string id = await Save("pr", "comment", "42", "--body", "Read me");
+        string id = await Save("pr", "comment", "create", "42", "--body", "Read me");
         var console = new ScriptedConsole(Cancel);
 
         await Prompt(console, id);
@@ -124,7 +124,7 @@ public sealed class ApprovalPromptTests : IDisposable
     [Fact]
     public async Task Window_DeletesTheWriteWhenItCloses_SoNoOtherWindowCanPostIt()
     {
-        string id = await Save("pr", "comment", "42", "--body", "Once");
+        string id = await Save("pr", "comment", "create", "42", "--body", "Once");
 
         await Prompt(new ScriptedConsole([.. Post, .. Post]), id);
         await Prompt(new ScriptedConsole([.. Post, .. Post]), id);
@@ -135,7 +135,7 @@ public sealed class ApprovalPromptTests : IDisposable
     [Fact]
     public async Task FailedDryRun_CannotBePosted()
     {
-        string id = await Save("pr", "reply", "42", "--thread", "999", "--body", "Nobody home");
+        string id = await Save("pr", "comment", "create", "42", "--thread", "999", "--body", "Nobody home");
         var console = new ScriptedConsole([.. Post, .. Post]);
 
         await Prompt(console, id);
@@ -149,7 +149,7 @@ public sealed class ApprovalPromptTests : IDisposable
     public async Task Changed_SinceTheDryRunWasRead_IsShownAgainAndNeedsAnotherEnter()
     {
         AddThread(7, CommentThreadStatus.Active);
-        string id = await Save("pr", "resolve", "42", "--thread", "7");
+        string id = await Save("pr", "thread", "resolve", "42", "--thread", "7");
         var console = new ScriptedConsole([.. Post, .. Cancel]);
         console.BeforeKey = index =>
         {
@@ -169,7 +169,7 @@ public sealed class ApprovalPromptTests : IDisposable
     [Fact]
     public async Task TheCode_IsShownOnlyAfterTheWriteWasShownForTwoSeconds()
     {
-        string id = await Save("pr", "comment", "42", "--body", "Read me first");
+        string id = await Save("pr", "comment", "create", "42", "--body", "Read me first");
         var console = new ScriptedConsole(Post);
 
         await new ApprovalPrompt(_pending, Runner(), console, codes: () => 47).RunAsync(id, CancellationToken.None);
@@ -185,7 +185,7 @@ public sealed class ApprovalPromptTests : IDisposable
     [Fact]
     public async Task KeysTypedDuringTheCountdown_DoNotCount_EvenTheRightCode()
     {
-        string id = await Save("pr", "comment", "42", "--body", "Not this");
+        string id = await Save("pr", "comment", "create", "42", "--body", "Not this");
         var console = new ScriptedConsole(Cancel) { TypedDuringWaits = [.. Post] };
 
         await new ApprovalPrompt(_pending, Runner(), console, codes: () => 47).RunAsync(id, CancellationToken.None);
@@ -201,10 +201,10 @@ public sealed class ApprovalPromptTests : IDisposable
         await File.WriteAllBytesAsync(chart, [1, 2, 3]);
         AddThread(7, CommentThreadStatus.Active);
         _session.FakePullRequests.KeepsCreated = true;
-        string first = await Save("pr", "resolve", "42", "--thread", "7", "--body", "Done", "--attach", chart);
+        string first = await Save("pr", "thread", "resolve", "42", "--thread", "7", "--body", "Done", "--attach", chart);
         await Prompt(new ScriptedConsole(Post), first);
         _session.FakePullRequests.ChangeStatusElsewhere(7, CommentThreadStatus.Active);
-        string again = await Save("pr", "resolve", "42", "--thread", "7", "--body", "Done", "--attach", chart);
+        string again = await Save("pr", "thread", "resolve", "42", "--thread", "7", "--body", "Done", "--attach", chart);
         var console = new ScriptedConsole(Post);
 
         await Prompt(console, again);
@@ -218,7 +218,7 @@ public sealed class ApprovalPromptTests : IDisposable
     [Fact]
     public async Task PersonMentionedByMailAndById_IsShownAndPostedOnce()
     {
-        string id = await Save("work-item", "comment", "7", "--body", "Hi", "--mention", "reviewer@example.com", "--mention", Fabricated.Reviewer.Id.ToString());
+        string id = await Save("work-item", "comment", "create", "7", "--body", "Hi", "--mention", "reviewer@example.com", "--mention", Fabricated.Reviewer.Id.ToString());
         var console = new ScriptedConsole(Post);
 
         await Prompt(console, id);
@@ -231,7 +231,7 @@ public sealed class ApprovalPromptTests : IDisposable
     [Fact]
     public async Task KeysTypedBeforeAScreenWasShown_NeverDecideIt()
     {
-        string id = await Save("pr", "comment", "42", "--body", "Read me first");
+        string id = await Save("pr", "comment", "create", "42", "--body", "Read me first");
         var console = new ScriptedConsole([.. Post, .. Post]);
 
         await Prompt(console, id);
@@ -243,7 +243,7 @@ public sealed class ApprovalPromptTests : IDisposable
     [Fact]
     public async Task OrganizationChanged_AfterTheWriteWasRequested_CannotBePosted()
     {
-        string id = await Save("work-item", "comment", "7", "--body", "Internal note");
+        string id = await Save("work-item", "comment", "create", "7", "--body", "Internal note");
         var console = new ScriptedConsole(Post);
         var other = new FixedConfigurationStore { Organization = new Uri("https://dev.azure.com/second/") };
 
@@ -257,7 +257,7 @@ public sealed class ApprovalPromptTests : IDisposable
     [Fact]
     public async Task Post_IsRefused_WhenTheTokenWasReplacedSinceTheDryRun()
     {
-        string id = await Save("work-item", "comment", "7", "--body", "As me");
+        string id = await Save("work-item", "comment", "create", "7", "--body", "As me");
         _factory.BeforeSession = session =>
         {
             if (session == 2)
@@ -277,7 +277,7 @@ public sealed class ApprovalPromptTests : IDisposable
     [Fact]
     public async Task Post_IsRefused_WhenTheTokenWasRemovedSinceTheDryRun()
     {
-        string id = await Save("work-item", "comment", "7", "--body", "Logged out");
+        string id = await Save("work-item", "comment", "create", "7", "--body", "Logged out");
         _factory.BeforeSession = session =>
         {
             if (session == 2)
@@ -296,10 +296,10 @@ public sealed class ApprovalPromptTests : IDisposable
     [Fact]
     public async Task ARefusalBeforeAnythingWasSent_DoesNotWarnThatPartMayHaveReachedAzureDevOps()
     {
-        string id = await Save("pr", "comment", "42", "--body", "Denied while open");
+        string id = await Save("pr", "comment", "create", "42", "--body", "Denied while open");
         int reads = 0;
         var console = new ScriptedConsole(Post);
-        var runner = new ApprovalRunner(new FixedConfigurationStore(), _factory, _vault, new FakeTokenOwners(), TimeProvider.System, rules: () => ApprovalRules.Parse(++reads >= 3 ? "pr comment=deny" : ""));
+        var runner = new ApprovalRunner(new FixedConfigurationStore(), _factory, _vault, new FakeTokenOwners(), TimeProvider.System, rules: () => ApprovalRules.Parse(++reads >= 3 ? "pr comment create=deny" : ""));
 
         await new ApprovalPrompt(_pending, runner, console, enterDelaySeconds: 0, codes: () => 47).RunAsync(id, CancellationToken.None);
 
@@ -310,7 +310,7 @@ public sealed class ApprovalPromptTests : IDisposable
     [Fact]
     public async Task SliceTool_RunsOnlyItsOwnWrites()
     {
-        string id = await Save("pr", "comment", "42", "--body", "Not for the work-item tool");
+        string id = await Save("pr", "comment", "create", "42", "--body", "Not for the work-item tool");
         var console = new ScriptedConsole(Post);
         var workItemsOnly = new ApprovalRunner(new FixedConfigurationStore(), _factory, _vault, new FakeTokenOwners(), TimeProvider.System, resources: new HashSet<string> { "work-item" });
 
@@ -323,7 +323,7 @@ public sealed class ApprovalPromptTests : IDisposable
     [Fact]
     public async Task FailedPost_IsReportedAsNotPosted()
     {
-        string id = await Save("work-item", "comment", "7", "--body", "Will fail");
+        string id = await Save("work-item", "comment", "create", "7", "--body", "Will fail");
         var console = new ScriptedConsole(Post);
         console.BeforeKey = index =>
         {
@@ -344,7 +344,7 @@ public sealed class ApprovalPromptTests : IDisposable
     {
         string chart = Path.Combine(Directory.CreateDirectory(Path.Combine(_root, "agent")).FullName, "chart.png");
         await File.WriteAllBytesAsync(chart, [1, 2, 3]);
-        string id = await Save("work-item", "comment", "7", "--body", "See chart", "--attach", chart);
+        string id = await Save("work-item", "comment", "create", "7", "--body", "See chart", "--attach", chart);
         string copy = Assert.Single(Directory.GetFiles(Path.Combine(_root, id, "attachments"), "*", SearchOption.AllDirectories));
         // The second dry run has read the copy when its session opens; the post reads it again.
         _factory.BeforeSession = session =>
@@ -478,7 +478,7 @@ public sealed class ApprovalPromptTests : IDisposable
     [Fact]
     public async Task LineComment_OnAPullRequestThatGotNewChangesBeforeThePost_IsNotPosted()
     {
-        string id = await Save("pr", "comment", "42", "--file", "/src/App.cs", "--line", "2", "--body", "Why twice?");
+        string id = await Save("pr", "comment", "create", "42", "--file", "/src/App.cs", "--line", "2", "--body", "Why twice?");
         _factory.BeforeSession = session =>
         {
             if (session == 3)
@@ -502,7 +502,7 @@ public sealed class ApprovalPromptTests : IDisposable
     [Fact]
     public async Task MentionedPerson_IsPostedAsTheIdentityTheDryRunShowed()
     {
-        string id = await Save("work-item", "comment", "7", "--body", "Please look", "--mention", "reviewer@example.com");
+        string id = await Save("work-item", "comment", "create", "7", "--body", "Please look", "--mention", "reviewer@example.com");
         _factory.BeforeSession = session =>
         {
             if (session == 3)
@@ -594,7 +594,7 @@ public sealed class ApprovalPromptTests : IDisposable
     {
         Guid byId = Guid.Parse("00000000-0000-0000-0000-00000000c003");
         _session.FakePeople.ById[byId] = new Person(byId, "Third Person");
-        string id = await Save("work-item", "comment", "7", "--body", "Hi", "--mention", "reviewer@example.com", "--mention", byId.ToString());
+        string id = await Save("work-item", "comment", "create", "7", "--body", "Hi", "--mention", "reviewer@example.com", "--mention", byId.ToString());
         var console = new ScriptedConsole(Cancel);
 
         await Prompt(console, id);
@@ -692,7 +692,7 @@ public sealed class ApprovalPromptTests : IDisposable
     [Fact]
     public async Task OpenCommand_RefusesAConsoleWithRedirectedInput()
     {
-        string id = await Save("pr", "comment", "42", "--body", "Q");
+        string id = await Save("pr", "comment", "create", "42", "--body", "Q");
         var output = new StringWriter();
 
         int exitCode = await Composition(output).CreateUmbrella("ado-write", [ApprovalModule.Create(_pending, new ScriptedConsole { IsInteractive = false }, _factory)])
@@ -725,7 +725,7 @@ public sealed class ApprovalPromptTests : IDisposable
                 Fabricated.CommentBy(4, "Added a retry with backoff in 3f2a1c.\n\n<!-- ado-write:abc -->", Fabricated.Author, parentId: 1)
             ]
         });
-        string id = await Save("pr", "resolve", "42", "--thread", "87");
+        string id = await Save("pr", "thread", "resolve", "42", "--thread", "87");
         var console = new ScriptedConsole(Cancel);
 
         await Prompt(console, id);
@@ -741,7 +741,7 @@ public sealed class ApprovalPromptTests : IDisposable
     public async Task Reply_ShowsTheThreadItAnswers()
     {
         AddThread(7, CommentThreadStatus.Active);
-        string id = await Save("pr", "reply", "42", "--thread", "7", "--body", "Renamed.");
+        string id = await Save("pr", "comment", "create", "42", "--thread", "7", "--body", "Renamed.");
         var console = new ScriptedConsole(Cancel);
 
         await Prompt(console, id);
@@ -753,7 +753,7 @@ public sealed class ApprovalPromptTests : IDisposable
     public async Task CommentResolved_IsPostedAndResolvedWithOneEnter()
     {
         _session.FakePullRequests.KeepsCreated = true;
-        string id = await Save("pr", "comment", "42", "--body", "How to test: run the uploader against a throttled endpoint.", "--resolved");
+        string id = await Save("pr", "comment", "create", "42", "--body", "How to test: run the uploader against a throttled endpoint.", "--resolved");
         var console = new ScriptedConsole(Post);
 
         await Prompt(console, id);
@@ -772,10 +772,10 @@ public sealed class ApprovalPromptTests : IDisposable
     {
         _session.FakePullRequests.KeepsCreated = true;
         _session.FakePullRequests.UpdateThreadFailure = new OperationCanceledException();
-        string first = await Save("pr", "comment", "42", "--body", "How to test.", "--resolved", "--key", "how-to-test");
+        string first = await Save("pr", "comment", "create", "42", "--body", "How to test.", "--resolved", "--key", "how-to-test");
         await Prompt(new ScriptedConsole(Post), first);
         _session.FakePullRequests.UpdateThreadFailure = null;
-        string again = await Save("pr", "comment", "42", "--body", "How to test.", "--resolved", "--key", "how-to-test");
+        string again = await Save("pr", "comment", "create", "42", "--body", "How to test.", "--resolved", "--key", "how-to-test");
         var console = new ScriptedConsole(Post);
 
         await Prompt(console, again);
@@ -792,10 +792,10 @@ public sealed class ApprovalPromptTests : IDisposable
     {
         _session.FakePullRequests.KeepsCreated = true;
         _session.FakePullRequests.UpdateThreadFailure = new OperationCanceledException();
-        string first = await Save("pr", "comment", "42", "--body", "How to test.", "--resolved", "--key", "note");
+        string first = await Save("pr", "comment", "create", "42", "--body", "How to test.", "--resolved", "--key", "note");
         await Prompt(new ScriptedConsole(Post), first);
         _session.FakePullRequests.UpdateThreadFailure = null;
-        string again = await Save("pr", "comment", "42", "--body", "Different wording nobody was shown.", "--resolved", "--key", "note");
+        string again = await Save("pr", "comment", "create", "42", "--body", "Different wording nobody was shown.", "--resolved", "--key", "note");
         int sessions = 0;
         _factory.BeforeSession = _ =>
         {
@@ -822,10 +822,10 @@ public sealed class ApprovalPromptTests : IDisposable
         Directory.CreateDirectory(_root);
         string file = Path.Combine(_root, "steps.txt");
         File.WriteAllText(file, "1. Run it.");
-        string first = await Save("pr", "comment", "42", "--body", "How to test.", "--attach", file, "--resolved");
+        string first = await Save("pr", "comment", "create", "42", "--body", "How to test.", "--attach", file, "--resolved");
         await Prompt(new ScriptedConsole(Post), first);
         _session.FakePullRequests.UpdateThreadFailure = null;
-        string again = await Save("pr", "comment", "42", "--body", "How to test.", "--attach", file, "--resolved");
+        string again = await Save("pr", "comment", "create", "42", "--body", "How to test.", "--attach", file, "--resolved");
         var console = new ScriptedConsole(Post);
 
         await Prompt(console, again);
@@ -858,7 +858,7 @@ public sealed class ApprovalPromptTests : IDisposable
     [Fact]
     public async Task WorkItemComment_NamesTheWorkItemByTitle()
     {
-        string id = await Save("work-item", "comment", "7", "--body", "Seen it.");
+        string id = await Save("work-item", "comment", "create", "7", "--body", "Seen it.");
         var console = new ScriptedConsole(Cancel);
 
         await Prompt(console, id);

@@ -39,9 +39,9 @@ Every write command accepts `--dry-run`, which shows what would happen without c
 
 ```powershell
 ado-write-pr create --project Payments --repository Payments.Api --source feature/retry --title "Retry failed payments once" --agent "Claude Opus 5.5" --compact
-ado-write-pr comment 412 --body "Is this check still needed?" --agent "Claude Opus 5.5" --compact
-ado-write-pr reply 412 --thread 7 --body "Thanks, that answers it." --agent "Claude Opus 5.5" --compact
-ado-write-pr resolve 412 --thread 7 --body "Renamed in the last push." --agent "Claude Opus 5.5" --compact
+ado-write-pr comment create 412 --body "Is this check still needed?" --agent "Claude Opus 5.5" --compact
+ado-write-pr comment create 412 --thread 7 --body "Thanks, that answers it." --agent "Claude Opus 5.5" --compact
+ado-write-pr thread resolve 412 --thread 7 --body "Renamed in the last push." --agent "Claude Opus 5.5" --compact
 ado-write-pr requeue 412 --dry-run --compact
 ado-write-pr vote 412 --vote approve --compact
 ```

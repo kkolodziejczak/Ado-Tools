@@ -6,7 +6,7 @@ By default every write waits for your approval. An agent's `ado-write` command d
 
 ```mermaid
 flowchart TD
-    A["Agent: ado-write pr reply ..."] --> B["A new window opens<br/>with this write"]
+    A["Agent: ado-write pr comment create ..."] --> B["A new window opens<br/>with this write"]
     B --> C["Agent gets pendingApproval<br/>and carries on"]
     B --> D["The window shows the dry run"]
     D --> E{"You"}
@@ -49,7 +49,7 @@ ado-write batch submit <batchId> [--compact]
 
 ```mermaid
 flowchart TD
-    A["batch create"] -->|"batchId"| B["pr comment ... --batch batchId"]
+    A["batch create"] -->|"batchId"| B["pr comment create ... --batch batchId"]
     B -->|"its dry run, or its error"| C["more writes with --batch"]
     C --> D["batch submit"]
     D --> E["One window: each write in turn"]
@@ -77,7 +77,7 @@ An administrator can set per-command rules for everyone on the machine to decide
 | `allow` | Posts right away without opening a window |
 | `deny` | Refused with `writeDenied` (exit 5); `--dry-run` still works |
 
-Write rules as `<command>=<allow|ask|deny>` entries separated by `;` or new lines. `default=<rule>` covers any command not listed and defaults to `ask`; `off` on its own means `default=allow`, and `on` on its own means `default=ask`. The ten command names are `pr comment`, `pr create`, `pr reply`, `pr requeue`, `pr resolve`, `pr unresolve`, `pr vote`, `work-item comment`, `work-item create` and `work-item update`.
+Write rules as `<command>=<allow|ask|deny>` entries separated by `;` or new lines. `default=<rule>` covers any command not listed and defaults to `ask`; `off` on its own means `default=allow`, and `on` on its own means `default=ask`. The ten command names are `pr comment create`, `pr create`, `pr comment create`, `pr requeue`, `pr thread resolve`, `pr thread unresolve`, `pr vote`, `work-item comment create`, `work-item create` and `work-item update`.
 
 ```powershell
 # Windows, in an elevated prompt
@@ -94,25 +94,25 @@ Only an administrator can change the rules, so an unprivileged agent can't weake
 
 If any entry can't be parsed (an unknown command, a rule other than `allow`, `ask` or `deny`, or a command or `default` set twice), the whole value is ignored and every write falls back to `ask`. When that happens, a `pendingApproval` envelope carries an `approvalRulesIgnored` entry in `errors` explaining why, and a refused write appends the same explanation to its error message.
 
-When `pr resolve` or `pr unresolve` includes `--body` or `--body-file`, it also posts a reply, so it follows the stricter of its own rule and the `pr reply` rule. Likewise `pr comment --resolved` also resolves its thread, so it follows the stricter of the `pr comment` and `pr resolve` rules. Rules take effect on the next command, and an approval window re-reads them before every preview and post, so a command denied after a write was saved (or while its window is open) is refused with `writeDenied`.
+When `pr thread resolve` or `pr thread unresolve` includes `--body` or `--body-file`, it also posts a reply, so it follows the stricter of its own rule and the `pr comment create` rule. Likewise `pr comment create --resolved` also resolves its thread, so it follows the stricter of the `pr comment create` and `pr thread resolve` rules. Rules take effect on the next command, and an approval window re-reads them before every preview and post, so a command denied after a write was saved (or while its window is open) is refused with `writeDenied`.
 
 ## Writing comments
 
 ```text
-ado-write pr comment <id-or-url> (--body <markdown> | --body-file <path|->) [--agent <name>] [--file <path> --line <n> [--end-line <n>] [--side right|left]] [--resolved] [--mention <mail-or-id>]... [--attach <path>]... [--key <key>] [--dry-run] [--config <path>] [--compact]
-ado-write pr reply <id-or-url> --thread <id> (--body <markdown> | --body-file <path|->) [--agent <name>] [--mention <mail-or-id>]... [--attach <path>]... [--key <key>] [--dry-run] [--config <path>] [--compact]
-ado-write work-item comment <id-or-url> (--body <markdown> | --body-file <path|->) [--agent <name>] [--mention <mail-or-id>]... [--attach <path>]... [--key <key>] [--dry-run] [--config <path>] [--compact]
+ado-write pr comment create <id-or-url> (--body <markdown> | --body-file <path|->) [--agent <name>] [--file <path> --line <n> [--end-line <n>] [--side right|left]] [--resolved] [--mention <mail-or-id>]... [--attach <path>]... [--key <key>] [--dry-run] [--config <path>] [--compact]
+ado-write pr comment create <id-or-url> --thread <id> (--body <markdown> | --body-file <path|->) [--agent <name>] [--mention <mail-or-id>]... [--attach <path>]... [--key <key>] [--dry-run] [--config <path>] [--compact]
+ado-write work-item comment create <id-or-url> (--body <markdown> | --body-file <path|->) [--agent <name>] [--mention <mail-or-id>]... [--attach <path>]... [--key <key>] [--dry-run] [--config <path>] [--compact]
 ```
 
 ```powershell
-ado-write work-item comment 12345 --body "Which markets does the new limit apply to?" --agent "Claude Opus 5.5" --mention analyst@example.com --compact
-ado-write pr comment 412 --body "Is this check still needed?" --agent "Claude Opus 5.5" --compact
-ado-write pr comment 412 --file /src/Payments/Retry.cs --line 40 --end-line 44 --body-file question.md --agent "Claude Opus 5.5" --compact
-ado-write pr comment 412 --body-file how-to-test.md --resolved --agent "Claude Opus 5.5" --compact
-ado-write pr reply 412 --thread 7 --body "Thanks, that answers it." --agent "Claude Opus 5.5" --compact
+ado-write work-item comment create 12345 --body "Which markets does the new limit apply to?" --agent "Claude Opus 5.5" --mention analyst@example.com --compact
+ado-write pr comment create 412 --body "Is this check still needed?" --agent "Claude Opus 5.5" --compact
+ado-write pr comment create 412 --file /src/Payments/Retry.cs --line 40 --end-line 44 --body-file question.md --agent "Claude Opus 5.5" --compact
+ado-write pr comment create 412 --body-file how-to-test.md --resolved --agent "Claude Opus 5.5" --compact
+ado-write pr comment create 412 --thread 7 --body "Thanks, that answers it." --agent "Claude Opus 5.5" --compact
 ```
 
-`pr comment` without `--file` opens a general thread. With `--file` and `--line`, it attaches the thread to those lines of the latest iteration, compared with the common commit the way the pull request's "all changes" view shows it. `--side right` (default) comments on the new file and `--side left` on the old one. The file must be changed by the pull request and the lines must exist on that side, or the command fails with `fileNotInPullRequest`, `lineOutOfRange` or `lineSideUnavailable` and posts nothing. `pr comment --resolved` resolves the new thread (`fixed`) right after creating it, for a note that needs no answer, such as how to test the change; it is one write in one approval window, sent as two requests. If the thread is created but its status can't be set, the result is `partial` (exit `4`) and running the same command again finds the comment by its key and only resolves its thread. `pr reply` answers the first comment of an existing thread so a conversation stays together; get thread IDs from `ado-read pr show`. Work-item comments are not threaded, so a conversation continues with further `work-item comment` calls.
+`pr comment create` without `--file` opens a general thread. With `--file` and `--line`, it attaches the thread to those lines of the latest iteration, compared with the common commit the way the pull request's "all changes" view shows it. `--side right` (default) comments on the new file and `--side left` on the old one. The file must be changed by the pull request and the lines must exist on that side, or the command fails with `fileNotInPullRequest`, `lineOutOfRange` or `lineSideUnavailable` and posts nothing. `pr comment create --resolved` resolves the new thread (`fixed`) right after creating it, for a note that needs no answer, such as how to test the change; it is one write in one approval window, sent as two requests. If the thread is created but its status can't be set, the result is `partial` (exit `4`) and running the same command again finds the comment by its key and only resolves its thread. `pr comment create` answers the first comment of an existing thread so a conversation stays together; get thread IDs from `ado-read pr show`. Work-item comments are not threaded, so a conversation continues with further `work-item comment create` calls.
 
 The body is Markdown, and work-item comments are posted in Markdown format too so both render the same. Without `--agent`, no footer is added. With `--agent`, the comment ends with a visible footer, `🤖 *Posted by <agent> on behalf of <you>*`, where `<agent>` is the `--agent` value (for example `Claude Opus 5.5`) and `<you>` is the token owner's display name. Agents posting for you should pass `--agent`.
 
@@ -137,7 +137,7 @@ flowchart TD
     C --> D[ado-read pr show / work-item show]
     D --> E[Agent reads comments after its own]
     E --> F[Session continues]
-    F --> G[ado-write pr reply / work-item comment]
+    F --> G[ado-write pr comment create / work-item comment create]
 ```
 
 For a work item, find replies to the latest round using the read output (needs a privacy level that allows `comments`, plus `people` for real author names instead of aliases):
@@ -211,21 +211,21 @@ The kind is `workItemUpdate` (schema `1.0`). A result has `outcome` (`updated`, 
 ## Resolving and reopening threads
 
 ```text
-ado-write pr resolve <id-or-url> --thread <id> [--body <markdown> | --body-file <path|->] [--agent <name>] [--mention <mail-or-id>]... [--attach <path>]... [--key <key>] [--dry-run] [--config <path>] [--compact]
-ado-write pr unresolve <id-or-url> --thread <id> [--body <markdown> | --body-file <path|->] [--agent <name>] [--mention <mail-or-id>]... [--attach <path>]... [--key <key>] [--dry-run] [--config <path>] [--compact]
+ado-write pr thread resolve <id-or-url> --thread <id> [--body <markdown> | --body-file <path|->] [--agent <name>] [--mention <mail-or-id>]... [--attach <path>]... [--key <key>] [--dry-run] [--config <path>] [--compact]
+ado-write pr thread unresolve <id-or-url> --thread <id> [--body <markdown> | --body-file <path|->] [--agent <name>] [--mention <mail-or-id>]... [--attach <path>]... [--key <key>] [--dry-run] [--config <path>] [--compact]
 ```
 
 ```powershell
-ado-write pr resolve 412 --thread 7 --compact
-ado-write pr resolve 412 --thread 7 --body "Renamed in the last push." --agent "Claude Opus 5.5" --compact
-ado-write pr unresolve 412 --thread 7 --body "The rename broke the API docs; reopening." --compact
+ado-write pr thread resolve 412 --thread 7 --compact
+ado-write pr thread resolve 412 --thread 7 --body "Renamed in the last push." --agent "Claude Opus 5.5" --compact
+ado-write pr thread unresolve 412 --thread 7 --body "The rename broke the API docs; reopening." --compact
 ```
 
-`pr resolve` marks a thread resolved (`fixed`, which Azure DevOps shows as "Resolved"), and `pr unresolve` makes a resolved thread active again. With `--body` or `--body-file` the command first replies in the thread the same way `pr reply` does, with the same options, duplicate key and footer, then changes the status. Without them it posts nothing; `--agent`, `--mention`, `--attach` and `--key` without a body are refused with `bodyRequired`.
+`pr thread resolve` marks a thread resolved (`fixed`, which Azure DevOps shows as "Resolved"), and `pr thread unresolve` makes a resolved thread active again. With `--body` or `--body-file` the command first replies in the thread the same way `pr comment create` does, with the same options, duplicate key and footer, then changes the status. Without them it posts nothing; `--agent`, `--mention`, `--attach` and `--key` without a body are refused with `bodyRequired`.
 
-A thread Azure DevOps already shows as resolved (`fixed`, `wontFix`, `closed` or `byDesign`) is left alone by `pr resolve`, and an active, pending or unknown thread by `pr unresolve`; the result says `unchanged`. The status is read again after the reply, so a thread someone closed meanwhile is not overwritten, and runs on the same thread on one machine take turns. Running the same command again after a failure finishes the change and finds the earlier reply by its key, unless that reply came back with `markerKept: false` (see [Writing comments](#writing-comments)). When the reply was handled but Azure DevOps refused the status, the result is `partial` (exit `4`) with outcome `failed`; when the status change timed out it is `partial` with outcome `uncertain`, and running the command again settles it. A `--key` whose earlier reply is in another thread is refused with `keyUsedInOtherThread`, and the thread is left as it is.
+A thread Azure DevOps already shows as resolved (`fixed`, `wontFix`, `closed` or `byDesign`) is left alone by `pr thread resolve`, and an active, pending or unknown thread by `pr thread unresolve`; the result says `unchanged`. The status is read again after the reply, so a thread someone closed meanwhile is not overwritten, and runs on the same thread on one machine take turns. Running the same command again after a failure finishes the change and finds the earlier reply by its key, unless that reply came back with `markerKept: false` (see [Writing comments](#writing-comments)). When the reply was handled but Azure DevOps refused the status, the result is `partial` (exit `4`) with outcome `failed`; when the status change timed out it is `partial` with outcome `uncertain`, and running the command again settles it. A `--key` whose earlier reply is in another thread is refused with `keyUsedInOtherThread`, and the thread is left as it is.
 
-The kinds are `pullRequestResolve` and `pullRequestUnresolve` (schema `1.0`). A result has `outcome` (`changed`, `unchanged`, `preview`, `failed` or `uncertain`), `pullRequestId`, `pullRequestTitle`, `threadId`, `status` and `previousStatus` (`active`, `fixed`, `wontFix`, `closed`, `byDesign`, `pending` or `unknown`), the thread's browser `url`, `actingAs`, `thread`, and `comment`, the `pr reply` result when a body was given. `thread` is the thread as the command read it before any reply: `anchor` (as on a line comment, or `null` for a general thread), `commentCount` (comments people wrote, without deleted ones and status notes), and `first` and `last` (`author` and `text`, the text on one line and cut to 100 characters with `…`); `last` is `null` when the thread has one comment. `--dry-run` changes nothing and shows the status the thread would get. A missing pull request or thread returns `status: "notFound"` with exit code `3`. The token needs **Code (Read & write)**, plus **Identity (Read)** to mention people by mail address.
+The kinds are `pullRequestResolve` and `pullRequestUnresolve` (schema `1.0`). A result has `outcome` (`changed`, `unchanged`, `preview`, `failed` or `uncertain`), `pullRequestId`, `pullRequestTitle`, `threadId`, `status` and `previousStatus` (`active`, `fixed`, `wontFix`, `closed`, `byDesign`, `pending` or `unknown`), the thread's browser `url`, `actingAs`, `thread`, and `comment`, the `pr comment create` result when a body was given. `thread` is the thread as the command read it before any reply: `anchor` (as on a line comment, or `null` for a general thread), `commentCount` (comments people wrote, without deleted ones and status notes), and `first` and `last` (`author` and `text`, the text on one line and cut to 100 characters with `…`); `last` is `null` when the thread has one comment. `--dry-run` changes nothing and shows the status the thread would get. A missing pull request or thread returns `status: "notFound"` with exit code `3`. The token needs **Code (Read & write)**, plus **Identity (Read)** to mention people by mail address.
 
 ## Requeueing builds and voting
 

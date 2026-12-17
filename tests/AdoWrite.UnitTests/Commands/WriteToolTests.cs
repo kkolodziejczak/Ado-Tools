@@ -29,7 +29,7 @@ public sealed class WriteToolTests
 
     public static TheoryData<string, string[]> SliceCommands => new()
     {
-        { "pr", ["auth", "comment", "config", "create", "reply", "requeue", "resolve", "unresolve", "vote"] },
+        { "pr", ["auth", "comment", "config", "create", "requeue", "thread", "vote"] },
         { "work-item", ["auth", "comment", "config", "create", "update"] },
     };
 
@@ -56,7 +56,7 @@ public sealed class WriteToolTests
     public async Task PullRequestComment_PostsALineCommentWithTheTokenTheReadToolsUse()
     {
         int exitCode = await Umbrella().InvokeAsync(
-            ["pr", "comment", "https://dev.azure.com/fabricated/Fabricated%20App/_git/Fabricated.Repo/pullrequest/42", "--file", @"src\App.cs", "--line", "2", "--body", "Why twice?", "--agent", Agent, "--mention", "reviewer@example.com", "--mention", "00000000-0000-0000-0000-00000000c003", "--compact"],
+            ["pr", "comment", "create", "https://dev.azure.com/fabricated/Fabricated%20App/_git/Fabricated.Repo/pullrequest/42", "--file", @"src\App.cs", "--line", "2", "--body", "Why twice?", "--agent", Agent, "--mention", "reviewer@example.com", "--mention", "00000000-0000-0000-0000-00000000c003", "--compact"],
             CancellationToken.None);
 
         Assert.Equal(ExitCodes.Success, exitCode);
@@ -87,7 +87,7 @@ public sealed class WriteToolTests
         });
 
         int exitCode = await Umbrella().InvokeAsync(
-            ["pr", "reply", "42", "--thread", "70", "--body", "Thanks!", "--agent", Agent, "--compact"],
+            ["pr", "comment", "create", "42", "--thread", "70", "--body", "Thanks!", "--agent", Agent, "--compact"],
             CancellationToken.None);
 
         Assert.Equal(ExitCodes.Success, exitCode);
@@ -106,7 +106,7 @@ public sealed class WriteToolTests
             await File.WriteAllTextAsync(bodyFile, "Which markets?\r\nAnd currencies?\r\n");
 
             int exitCode = await Umbrella().InvokeAsync(
-                ["work-item", "comment", "7", "--body-file", bodyFile, "--dry-run", "--compact"],
+                ["work-item", "comment", "create", "7", "--body-file", bodyFile, "--dry-run", "--compact"],
                 CancellationToken.None);
 
             Assert.Equal(ExitCodes.Success, exitCode);
@@ -122,20 +122,22 @@ public sealed class WriteToolTests
     }
 
     [Theory]
-    [InlineData("bodyRequired", "pr", "comment", "42", "--agent", Agent)]
-    [InlineData("bodyRequired", "pr", "comment", "42", "--body", "Q", "--body-file", "q.md", "--agent", Agent)]
-    [InlineData("invalidAgent", "pr", "comment", "42", "--body", "Q", "--agent", " ")]
-    [InlineData("invalidPullRequestId", "pr", "comment", "0", "--body", "Q", "--agent", Agent)]
-    [InlineData("fileRequired", "pr", "comment", "42", "--line", "3", "--body", "Q", "--agent", Agent)]
-    [InlineData("invalidLine", "pr", "comment", "42", "--file", "/src/App.cs", "--body", "Q", "--agent", Agent)]
-    [InlineData("invalidLine", "pr", "comment", "42", "--file", "/src/App.cs", "--line", "3", "--end-line", "2", "--body", "Q", "--agent", Agent)]
-    [InlineData("invalidSide", "pr", "comment", "42", "--file", "/src/App.cs", "--line", "3", "--side", "middle", "--body", "Q", "--agent", Agent)]
-    [InlineData("threadRequired", "pr", "reply", "42", "--body", "Q", "--agent", Agent)]
-    [InlineData("attachmentUnreadable", "work-item", "comment", "7", "--body", "Q", "--agent", Agent, "--attach", "no-such-file.png")]
-    [InlineData("attachmentUnreadable", "work-item", "comment", "7", "--body", "Q", "--agent", Agent, "--attach", "")]
-    [InlineData("invalidAttachments", "work-item", "comment", "7", "--body", "Q", "--agent", Agent, "--attach", "1", "--attach", "2", "--attach", "3", "--attach", "4", "--attach", "5", "--attach", "6", "--attach", "7", "--attach", "8", "--attach", "9", "--attach", "10", "--attach", "11")]
-    [InlineData("invalidWorkItemId", "work-item", "comment", "https://dev.azure.com/fabricated/App/_git/Repo/pullrequest/4", "--body", "Q", "--agent", Agent)]
-    [InlineData("organizationMismatch", "work-item", "comment", "https://dev.azure.com/second/App/_workitems/edit/7", "--body", "Q", "--agent", Agent)]
+    [InlineData("bodyRequired", "pr", "comment", "create", "42", "--agent", Agent)]
+    [InlineData("bodyRequired", "pr", "comment", "create", "42", "--body", "Q", "--body-file", "q.md", "--agent", Agent)]
+    [InlineData("invalidAgent", "pr", "comment", "create", "42", "--body", "Q", "--agent", " ")]
+    [InlineData("invalidPullRequestId", "pr", "comment", "create", "0", "--body", "Q", "--agent", Agent)]
+    [InlineData("fileRequired", "pr", "comment", "create", "42", "--line", "3", "--body", "Q", "--agent", Agent)]
+    [InlineData("invalidLine", "pr", "comment", "create", "42", "--file", "/src/App.cs", "--body", "Q", "--agent", Agent)]
+    [InlineData("invalidLine", "pr", "comment", "create", "42", "--file", "/src/App.cs", "--line", "3", "--end-line", "2", "--body", "Q", "--agent", Agent)]
+    [InlineData("invalidSide", "pr", "comment", "create", "42", "--file", "/src/App.cs", "--line", "3", "--side", "middle", "--body", "Q", "--agent", Agent)]
+    [InlineData("threadRequired", "pr", "comment", "create", "42", "--thread", "0", "--body", "Q", "--agent", Agent)]
+    [InlineData("conflictingOptions", "pr", "comment", "create", "42", "--thread", "7", "--resolved", "--body", "Q", "--agent", Agent)]
+    [InlineData("conflictingOptions", "pr", "comment", "create", "42", "--thread", "7", "--file", "/src/App.cs", "--line", "3", "--body", "Q", "--agent", Agent)]
+    [InlineData("attachmentUnreadable", "work-item", "comment", "create", "7", "--body", "Q", "--agent", Agent, "--attach", "no-such-file.png")]
+    [InlineData("attachmentUnreadable", "work-item", "comment", "create", "7", "--body", "Q", "--agent", Agent, "--attach", "")]
+    [InlineData("invalidAttachments", "work-item", "comment", "create", "7", "--body", "Q", "--agent", Agent, "--attach", "1", "--attach", "2", "--attach", "3", "--attach", "4", "--attach", "5", "--attach", "6", "--attach", "7", "--attach", "8", "--attach", "9", "--attach", "10", "--attach", "11")]
+    [InlineData("invalidWorkItemId", "work-item", "comment", "create", "https://dev.azure.com/fabricated/App/_git/Repo/pullrequest/4", "--body", "Q", "--agent", Agent)]
+    [InlineData("organizationMismatch", "work-item", "comment", "create", "https://dev.azure.com/second/App/_workitems/edit/7", "--body", "Q", "--agent", Agent)]
     public async Task InvalidRequests_AreRejectedWithoutOpeningASession(string expectedCode, params string[] args)
     {
         int exitCode = await Umbrella().InvokeAsync([.. args, "--compact"], CancellationToken.None);
@@ -150,7 +152,7 @@ public sealed class WriteToolTests
     {
         _vault.Remove(CredentialAccount.For(Fabricated.Organization));
 
-        int exitCode = await Umbrella().InvokeAsync(["work-item", "comment", "7", "--body", "Q", "--agent", Agent, "--compact"], CancellationToken.None);
+        int exitCode = await Umbrella().InvokeAsync(["work-item", "comment", "create", "7", "--body", "Q", "--agent", Agent, "--compact"], CancellationToken.None);
 
         Assert.Equal(ExitCodes.Error, exitCode);
         JsonElement error = Envelope().GetProperty("errors")[0];
@@ -164,7 +166,7 @@ public sealed class WriteToolTests
     {
         _session.FakePullRequests.PullRequestFailure = new VssServiceResponseException(HttpStatusCode.Forbidden, "Denied.", null);
 
-        int exitCode = await Umbrella().InvokeAsync(["pr", "comment", "42", "--body", "Q", "--agent", Agent, "--compact"], CancellationToken.None);
+        int exitCode = await Umbrella().InvokeAsync(["pr", "comment", "create", "42", "--body", "Q", "--agent", Agent, "--compact"], CancellationToken.None);
 
         Assert.Equal(ExitCodes.Error, exitCode);
         JsonElement error = Envelope().GetProperty("errors")[0];
@@ -180,7 +182,7 @@ public sealed class WriteToolTests
     {
         _session.FakePullRequests.PullRequestFailure = new VssUnauthorizedException("VS30063: Denied.");
 
-        int exitCode = await Umbrella().InvokeAsync(["pr", "comment", "42", "--body", "Q", "--compact"], CancellationToken.None);
+        int exitCode = await Umbrella().InvokeAsync(["pr", "comment", "create", "42", "--body", "Q", "--compact"], CancellationToken.None);
 
         Assert.Equal(ExitCodes.Error, exitCode);
         JsonElement error = Envelope().GetProperty("errors")[0];
@@ -196,7 +198,7 @@ public sealed class WriteToolTests
     {
         _factory.CreateFailure = new VssUnauthorizedException("VS30063: Denied.");
 
-        int exitCode = await Umbrella().InvokeAsync(["pr", "comment", "42", "--body", "Q", "--compact"], CancellationToken.None);
+        int exitCode = await Umbrella().InvokeAsync(["pr", "comment", "create", "42", "--body", "Q", "--compact"], CancellationToken.None);
 
         Assert.Equal(ExitCodes.Error, exitCode);
         JsonElement error = Envelope().GetProperty("errors")[0];
@@ -211,7 +213,7 @@ public sealed class WriteToolTests
     {
         _session.FakeWorkItems.AddCommentFailure = new VssServiceResponseException(HttpStatusCode.ServiceUnavailable, "Down.", null);
 
-        int exitCode = await Umbrella().InvokeAsync(["work-item", "comment", "7", "--body", "Q", "--compact"], CancellationToken.None);
+        int exitCode = await Umbrella().InvokeAsync(["work-item", "comment", "create", "7", "--body", "Q", "--compact"], CancellationToken.None);
 
         Assert.Equal(ExitCodes.Error, exitCode);
         JsonElement error = Envelope().GetProperty("errors")[0];
@@ -227,7 +229,7 @@ public sealed class WriteToolTests
     {
         _session.FakeWorkItems.AddCommentFailure = new VssServiceResponseException(HttpStatusCode.Forbidden, "Denied.", null);
 
-        int exitCode = await Umbrella().InvokeAsync(["work-item", "comment", "7", "--body", "Q", "--compact"], CancellationToken.None);
+        int exitCode = await Umbrella().InvokeAsync(["work-item", "comment", "create", "7", "--body", "Q", "--compact"], CancellationToken.None);
 
         Assert.Equal(ExitCodes.Error, exitCode);
         string message = Envelope().GetProperty("errors")[0].GetProperty("message").GetString()!;
@@ -244,7 +246,7 @@ public sealed class WriteToolTests
             await File.WriteAllTextAsync(file, "png bytes");
 
             int exitCode = await Umbrella().InvokeAsync(
-                ["work-item", "comment", "7", "--body", "See the chart.", "--agent", Agent, "--attach", file, "--compact"],
+                ["work-item", "comment", "create", "7", "--body", "See the chart.", "--agent", Agent, "--attach", file, "--compact"],
                 CancellationToken.None);
 
             Assert.Equal(ExitCodes.Success, exitCode);
@@ -265,7 +267,7 @@ public sealed class WriteToolTests
     {
         _session.FakePullRequests.PullRequestFailure = Fabricated.NotFound();
 
-        int exitCode = await Umbrella().InvokeAsync(["pr", "comment", "42", "--body", "Q", "--agent", Agent, "--compact"], CancellationToken.None);
+        int exitCode = await Umbrella().InvokeAsync(["pr", "comment", "create", "42", "--body", "Q", "--agent", Agent, "--compact"], CancellationToken.None);
 
         Assert.Equal(ExitCodes.NotFound, exitCode);
         JsonElement envelope = Envelope();
@@ -277,7 +279,7 @@ public sealed class WriteToolTests
     public async Task PullRequestComment_NormalizesTheFilePath()
     {
         int exitCode = await Umbrella().InvokeAsync(
-            ["pr", "comment", "42", "--file", @".\src//./App.cs", "--line", "1", "--body", "Q", "--agent", Agent, "--compact"],
+            ["pr", "comment", "create", "42", "--file", @".\src//./App.cs", "--line", "1", "--body", "Q", "--agent", Agent, "--compact"],
             CancellationToken.None);
 
         Assert.Equal(ExitCodes.Success, exitCode);
@@ -289,7 +291,7 @@ public sealed class WriteToolTests
     {
         _session.FakePullRequests.PullRequestFailure = new TaskCanceledException("Timed out.");
 
-        int exitCode = await Umbrella().InvokeAsync(["pr", "comment", "42", "--body", "Q", "--agent", Agent, "--compact"], CancellationToken.None);
+        int exitCode = await Umbrella().InvokeAsync(["pr", "comment", "create", "42", "--body", "Q", "--agent", Agent, "--compact"], CancellationToken.None);
 
         Assert.Equal(ExitCodes.Error, exitCode);
         JsonElement error = Envelope().GetProperty("errors")[0];
@@ -340,7 +342,7 @@ public sealed class WriteToolTests
 
         Assert.Equal(ExitCodes.Success, await read.InvokeAsync(["auth", "login", "--compact"], CancellationToken.None));
         Assert.True(await WriteToolSeesATokenAsync());
-        Assert.Equal(ExitCodes.Success, await Umbrella().InvokeAsync(["pr", "comment", "42", "--body", "Q", "--compact"], CancellationToken.None));
+        Assert.Equal(ExitCodes.Success, await Umbrella().InvokeAsync(["pr", "comment", "create", "42", "--body", "Q", "--compact"], CancellationToken.None));
         Assert.Equal("read-login-token", _factory.Pat);
 
         _output.GetStringBuilder().Clear();

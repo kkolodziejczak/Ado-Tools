@@ -26,7 +26,9 @@ public static class WorkItemWriteModule
     {
         Command create = CreateCreateCommand(context);
         Command update = CreateUpdateCommand(context);
-        Command comment = CreateCommentCommand(context);
+        Command commentCreate = CreateCommentCommand(context);
+        var comment = new Command("comment", "Comments in a work item's discussion.");
+        comment.Subcommands.Add(commentCreate);
         target.Subcommands.Add(create);
         target.Subcommands.Add(update);
         target.Subcommands.Add(comment);
@@ -34,7 +36,7 @@ public static class WorkItemWriteModule
         {
             [create] = WorkItemKinds.WorkItemCreate,
             [update] = WorkItemKinds.WorkItemUpdate,
-            [comment] = CommentKinds.WorkItemComment
+            [commentCreate] = CommentKinds.WorkItemComment
         };
         context.AddBatchOption(kinds.Keys);
         return kinds;
@@ -232,7 +234,7 @@ public static class WorkItemWriteModule
     {
         Argument<string> reference = CreateReferenceArgument();
         var options = new CommentOptions();
-        var command = new Command("comment", "Add a comment to a work item's discussion.");
+        var command = new Command("create", "Add a comment to a work item's discussion.");
         command.Arguments.Add(reference);
         options.AddTo(command);
         command.SetAction((parseResult, cancellationToken) => context.RunAsync(
