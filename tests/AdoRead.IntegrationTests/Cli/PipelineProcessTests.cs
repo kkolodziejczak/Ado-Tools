@@ -118,8 +118,8 @@ public sealed class PipelineProcessTests
 
         Assert.Equal(2, result.ExitCode);
         using JsonDocument output = JsonDocument.Parse(result.StandardOutput);
-        Assert.Equal("pipelinePullRequest", output.RootElement.GetProperty("kind").GetString());
-        Assert.Equal("invalidArguments", output.RootElement.GetProperty("errors")[0].GetProperty("code").GetString());
+        Assert.Equal("pipelineRunList", output.RootElement.GetProperty("kind").GetString());
+        Assert.Equal("pipelineRequired", output.RootElement.GetProperty("errors")[0].GetProperty("code").GetString());
     }
 
     [Fact]

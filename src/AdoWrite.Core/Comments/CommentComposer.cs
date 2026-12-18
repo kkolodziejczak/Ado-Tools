@@ -151,7 +151,7 @@ internal sealed class CommentComposer(IPeopleDirectory people)
     private const string FooterStart = "\n\n---\n🤖 *Posted by ";
 
     /// <summary>The names sit inside <c>*…*</c>, so their own emphasis marks are escaped and shown as typed.</summary>
-    private static string Footer(string agent, string onBehalfOf) =>
+    internal static string Footer(string agent, string onBehalfOf) =>
         $"{FooterStart}{EscapeEmphasis(agent)} on behalf of {EscapeEmphasis(onBehalfOf)}*";
 
     internal static string EscapeEmphasis(string name) =>

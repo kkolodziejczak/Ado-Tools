@@ -33,6 +33,7 @@ $tools = @(
     @{ PackageId = 'ado-write'; Project = 'src/AdoWrite.Cli/AdoWrite.Cli.csproj' }
     @{ PackageId = 'ado-write-pr'; Project = 'src/AdoWrite.PullRequests.Cli/AdoWrite.PullRequests.Cli.csproj' }
     @{ PackageId = 'ado-write-work-item'; Project = 'src/AdoWrite.WorkItems.Cli/AdoWrite.WorkItems.Cli.csproj' }
+    @{ PackageId = 'ado-write-pipeline'; Project = 'src/AdoWrite.Pipelines.Cli/AdoWrite.Pipelines.Cli.csproj' }
 )
 
 function Invoke-Step([string] $Name, [scriptblock] $Action) {

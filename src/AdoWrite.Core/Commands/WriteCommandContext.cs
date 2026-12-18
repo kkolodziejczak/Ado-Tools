@@ -1,4 +1,5 @@
 using System.CommandLine;
+using System.Text.Json;
 using System.Text.Json.Serialization;
 using AdoRead.AzureDevOps;
 using AdoRead.Commands;
@@ -8,6 +9,7 @@ using AdoRead.Output;
 using AdoWrite.Approval;
 using AdoWrite.AzureDevOps;
 using AdoWrite.Comments;
+using AdoWrite.Pipelines;
 using AdoWrite.Reviews;
 using AdoWrite.WorkItems;
 
@@ -27,6 +29,23 @@ internal sealed class WriteCommandContext(
     ToolCommandNames names)
 {
     private readonly string _loginCommand = names.Root.Invocation("auth login");
+
+    /// <summary>The <c>--batch</c> option of each write command, which every write command has.</summary>
+    private readonly Dictionary<Command, Option<string?>> _batchOptions = [];
+
+    /// <summary>Gives each of <paramref name="commands"/> its <c>--batch</c> option.</summary>
+    public void AddBatchOption(IEnumerable<Command> commands)
+    {
+        foreach (Command command in commands)
+        {
+            var batch = new Option<string?>("--batch")
+            {
+                Description = "Add this write to the batch with this ID, from 'batch create', instead of opening a window for it. Its dry run runs now; 'batch submit' opens one window for the whole batch."
+            };
+            command.Options.Add(batch);
+            _batchOptions[command] = batch;
+        }
+    }
 
     /// <summary>What the person approved, when this run is the approval window's post; null otherwise.</summary>
     public ApprovedPlan? Plan => approval.Plan;
@@ -54,11 +73,11 @@ internal sealed class WriteCommandContext(
                 return new WriteTarget<PostedCommentDocument>(
                     target.Reference,
                     target.Query,
-                    async (session, configuration, requestToken) =>
-                        new WriteOutcome<PostedCommentDocument>([await target.PostAsync(session, configuration.OrganizationUrl, draft, requestToken)]),
+                    (session, configuration, requestToken) => target.PostAsync(session, configuration.OrganizationUrl, draft, requestToken),
                     draft.DryRun,
                     draft.Body,
-                    draft.Attachments);
+                    draft.Attachments,
+                    AlsoResolves: target.Resolves);
             },
             cancellationToken);
 
@@ -74,13 +93,23 @@ internal sealed class WriteCommandContext(
         try
         {
             WriteTarget<TDocument> target = await prepare(cancellationToken);
-            WriteRule rule = target.IsPreview ? WriteRule.Allow : approval.Rules.For(kind, postsReply: target.Body is not null);
+            string? batchId = _batchOptions.TryGetValue(parseResult.CommandResult.Command, out Option<string?>? batchOption)
+                && parseResult.GetValue(batchOption) is { } named
+                    ? named.Trim()
+                    : null;
+            if (batchId is not null && target.IsPreview)
+            {
+                throw WriteException.Rejected("conflictingOptions", "--batch adds the write to a batch and runs its dry run already; leave out --dry-run.");
+            }
+
+            IReadOnlyList<string> kinds = ApprovalRules.KindsOf(kind, postsReply: target.Body is not null, resolves: target.AlsoResolves, editsWorkItems: target.AlsoEditsWorkItems);
+            WriteRule rule = target.IsPreview ? WriteRule.Allow : approval.Rules.For(kinds);
             if (rule == WriteRule.Deny)
             {
                 throw new WriteException(
                     "approval",
                     "writeDenied",
-                    $"Not posted. {approval.Rules.DenialOf(kind, postsReply: target.Body is not null)} A dry run still works.",
+                    $"Not posted. {approval.Rules.DenialOf(kinds)} A dry run still works.",
                     ExitCodes.Error);
             }
 
@@ -100,6 +129,11 @@ internal sealed class WriteCommandContext(
             }
 
             string pat = services.PatProvider.GetRequiredPat(configuration.OrganizationUrl);
+            if (batchId is not null)
+            {
+                return await AddToBatchAsync(kind, parseResult, target, configuration.OrganizationUrl, batchId, compact, cancellationToken);
+            }
+
             if (rule == WriteRule.Ask)
             {
                 return await RequestApprovalAsync(
@@ -217,12 +251,90 @@ internal sealed class WriteCommandContext(
             [new PendingWriteDocument(
                 PendingWriteDocument.PendingApproval,
                 request.Id,
-                "Not posted yet. A window is open where the person the token belongs to reads it and presses Enter to post it, or cancels it. "
+                "Not posted yet. A window is open where the person the token belongs to reads it and types the code it shows to post it, or cancels it. "
                     + "Don't assume it was posted: check later with ado-read.")],
             approval.Rules.Problem is { } ignored ? [new SearchError("approval", null, "approvalRulesIgnored", ignored, false)] : []);
         // A window holds the write now, so the agent is told so even when it stopped the command meanwhile.
         await services.JsonOutput.WriteAsync(envelope, compact, CancellationToken.None);
         return ExitCodes.Success;
+    }
+
+    /// <summary>
+    /// Freezes the write into its batch, then runs its dry run from what was frozen, as the batch's window
+    /// will. A write whose dry run fails is taken out again, and the agent gets the dry run's error;
+    /// otherwise it gets the dry run's results and the write's number in the batch. Nothing is posted.
+    /// </summary>
+    private async Task<int> AddToBatchAsync<TDocument>(
+        string kind,
+        ParseResult parseResult,
+        WriteTarget<TDocument> target,
+        Uri organization,
+        string batchId,
+        bool compact,
+        CancellationToken cancellationToken)
+    {
+        BatchStore batches = approval.Batches ?? throw new InvalidOperationException("A write with --batch needs somewhere to keep its batch.");
+        ApprovalRequest request;
+        try
+        {
+            request = batches.Stage(batchId, kind, parseResult, target.Body, organization);
+        }
+        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+        {
+            throw new WriteException("approval", "batchSaveFailed", $"Not added. The write could not be saved in batch {batchId}: {exception.Message}", ExitCodes.Error);
+        }
+
+        var runner = new ApprovalRunner(services.ConfigurationStore, sessionFactory, services.CredentialVault, services.TokenOwners, services.TimeProvider, rules: () => approval.Rules);
+        JsonElement preview;
+        int exitCode;
+        int item;
+        try
+        {
+            (preview, exitCode) = await runner.RunWithExitCodeAsync(request, preview: true, cancellationToken);
+            if (ApprovalPreview.Error(preview) is not null)
+            {
+                batches.Discard(batchId, request.Id);
+                await services.JsonOutput.WriteAsync(
+                    ApprovalPreview.RefusedBeforeSending(preview) ? RefusalEnvelope(kind, preview) : (object)preview,
+                    compact,
+                    CancellationToken.None);
+                return exitCode == ExitCodes.Success ? ExitCodes.Error : exitCode;
+            }
+
+            item = await batches.PublishAsync(batchId, request.Id, cancellationToken);
+        }
+        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+        {
+            batches.Discard(batchId, request.Id);
+            throw new WriteException("approval", "batchSaveFailed", $"Not added. The write could not be saved in batch {batchId}: {exception.Message}", ExitCodes.Error);
+        }
+        catch
+        {
+            // A write whose dry run didn't finish, or that came too late for the batch, is never part of it.
+            batches.Discard(batchId, request.Id);
+            throw;
+        }
+
+        var envelope = new SearchEnvelope<BatchedWriteDocument>(
+            "1.0",
+            kind,
+            "success",
+            target.Query,
+            services.TimeProvider.GetUtcNow(),
+            [new BatchedWriteDocument(BatchedWriteDocument.Batched, batchId, item, preview.GetProperty("results"))],
+            []);
+        await services.JsonOutput.WriteAsync(envelope, compact, CancellationToken.None);
+        return ExitCodes.Success;
+    }
+
+    /// <summary>A refusal of the runner's own, such as a configuration that changed meanwhile, as the error envelope every command returns.</summary>
+    private SearchEnvelope<object> RefusalEnvelope(string kind, JsonElement refusal)
+    {
+        JsonElement error = refusal.GetProperty("errors")[0];
+        return SearchEnvelopeFactory.Error(
+            kind,
+            [new SearchError("approval", null, error.GetProperty("code").GetString() ?? "refused", error.GetProperty("message").GetString() ?? string.Empty, false)],
+            services.TimeProvider.GetUtcNow());
     }
 
     /// <summary>A refused token's error names the scopes this command needs and the login that replaces the token.</summary>
@@ -232,12 +344,17 @@ internal sealed class WriteCommandContext(
     private static string ScopesFor(string kind) => kind switch
     {
         CommentKinds.WorkItemComment => "Work Items (Read & write), plus Identity (Read) to mention people by mail address",
+        CommentEditKinds.WorkItemCommentUpdate => "Work Items (Read & write)",
+        CommentEditKinds.PullRequestCommentUpdate => "Code (Read & write)",
         CommentKinds.PullRequestComment or CommentKinds.PullRequestReply => "Code (Read & write), plus Identity (Read) to mention people by mail address",
         ReviewKinds.PullRequestRequeue or ReviewKinds.PullRequestVote => "Code (Read & write)",
+        LifecycleKinds.PullRequestMerge or LifecycleKinds.PullRequestAbandon or LifecycleKinds.PullRequestReactivate => "Code (Read & write)",
+        PullRequestUpdateKinds.PullRequestUpdate => "Code (Read & write), plus Identity (Read) to add reviewers by mail address and Work Items (Read & write) to link work items",
         CreateKinds.PullRequestCreate => "Code (Read & write), plus Identity (Read) to add reviewers by mail address",
         ThreadKinds.PullRequestResolve or ThreadKinds.PullRequestUnresolve => "Code (Read & write), plus Identity (Read) to mention people by mail address",
         WorkItemKinds.WorkItemCreate => "Work Items (Read & write), plus Identity (Read) to assign people by mail address and Code (Read) to link pull requests",
         WorkItemKinds.WorkItemUpdate => "Work Items (Read & write)",
+        PipelineKinds.RunCreate or PipelineKinds.RunCancel or PipelineKinds.StageApprove or PipelineKinds.StageReject => "Build (Read & execute)",
         _ => throw new ArgumentOutOfRangeException(nameof(kind), kind, "Unknown write command.")
     };
 
@@ -265,6 +382,7 @@ internal sealed class WriteCommandContext(
 /// the text read from <c>--body</c> or <c>--body-file</c>, which a write waiting for approval keeps, and
 /// <see cref="Attachments"/> the files it uploads. <see cref="Links"/> are other resources it names by ID or
 /// URL, such as a new work item's parent; like the target, each must be in the configured organization.
+/// <see cref="AlsoResolves"/> marks a comment that resolves its thread too, and <see cref="AlsoEditsWorkItems"/> a pull-request update that links work items.
 /// </summary>
 internal sealed record WriteTarget<TDocument>(
     AdoReference Reference,
@@ -273,7 +391,9 @@ internal sealed record WriteTarget<TDocument>(
     bool IsPreview,
     string? Body = null,
     IReadOnlyList<CommentAttachment>? Attachments = null,
-    IReadOnlyList<AdoReference>? Links = null);
+    IReadOnlyList<AdoReference>? Links = null,
+    bool AlsoResolves = false,
+    bool AlsoEditsWorkItems = false);
 
 /// <summary>A write waiting in its approval window: nothing was posted yet.</summary>
 internal sealed record PendingWriteDocument(string Outcome, string ApprovalId, string Message)
@@ -281,14 +401,27 @@ internal sealed record PendingWriteDocument(string Outcome, string ApprovalId, s
     public const string PendingApproval = "pendingApproval";
 }
 
+/// <summary>
+/// A write added to a batch: nothing was posted yet. <see cref="Item"/> is its number in the batch, from 1,
+/// and <see cref="Preview"/> the results of its dry run, as the command's <c>--dry-run</c> returns them.
+/// </summary>
+internal sealed record BatchedWriteDocument(string Outcome, string BatchId, int Item, JsonElement Preview)
+{
+    public const string Batched = "batched";
+}
+
 /// <summary>What a write did. With a <see cref="Failure"/> the results are partial: the write stopped part-way.</summary>
 internal sealed record WriteOutcome<TDocument>(IReadOnlyList<TDocument> Results, SearchError? Failure = null);
 
-/// <summary>What a comment command posts to: the parsed reference, the query echoed in the envelope, and the post itself.</summary>
+/// <summary>
+/// What a comment command posts to: the parsed reference, the query echoed in the envelope, and the post
+/// itself. <see cref="Resolves"/> marks a comment whose thread is resolved after it is posted.
+/// </summary>
 internal sealed record CommentTarget(
     AdoReference Reference,
     CommentQuery Query,
-    Func<IAdoWriteSession, Uri, CommentDraft, CancellationToken, Task<PostedCommentDocument>> PostAsync);
+    Func<IAdoWriteSession, Uri, CommentDraft, CancellationToken, Task<WriteOutcome<PostedCommentDocument>>> PostAsync,
+    bool Resolves = false);
 
 internal sealed record CommentQuery(
     int Id,

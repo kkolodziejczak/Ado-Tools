@@ -96,7 +96,7 @@ public sealed class SdkWorkItemEditClient(WorkItemTrackingHttpClient client) : I
     }
 
     public Task<WorkItem> GetWorkItemAsync(int id, CancellationToken cancellationToken) =>
-        client.GetWorkItemAsync(id, fields: null, asOf: null, expand: null, userState: null, cancellationToken);
+        client.GetWorkItemAsync(id, fields: null, asOf: null, expand: WorkItemExpand.Relations, userState: null, cancellationToken);
 
     public Task<WorkItem> CreateAsync(string project, string type, JsonPatchDocument patch, bool validateOnly, CancellationToken cancellationToken) =>
         client.CreateWorkItemAsync(

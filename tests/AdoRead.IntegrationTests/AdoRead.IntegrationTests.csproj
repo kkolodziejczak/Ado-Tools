@@ -22,6 +22,7 @@
     <ProjectReference Include="..\..\src\AdoWrite.Cli\AdoWrite.Cli.csproj" />
     <ProjectReference Include="..\..\src\AdoWrite.PullRequests.Cli\AdoWrite.PullRequests.Cli.csproj" />
     <ProjectReference Include="..\..\src\AdoWrite.WorkItems.Cli\AdoWrite.WorkItems.Cli.csproj" />
+    <ProjectReference Include="..\..\src\AdoWrite.Pipelines.Cli\AdoWrite.Pipelines.Cli.csproj" />
   </ItemGroup>
   <Target Name="PrepareFakeHost" BeforeTargets="VSTest">
     <MSBuild

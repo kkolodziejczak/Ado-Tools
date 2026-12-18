@@ -1,4 +1,6 @@
 using System.CommandLine;
+using System.Globalization;
+using System.Text;
 using AdoRead.Commands.Shared;
 using AdoWrite.Comments;
 
@@ -104,20 +106,48 @@ internal sealed class CommentOptions
             attachments);
     }
 
+    /// <summary>The most characters <c>--body-file</c> reads; a longer file is refused before it fills memory.</summary>
+    internal const int MaxBodyFileLength = 1 << 20;
+
     internal static async Task<string> ReadBodyFileAsync(string path, CancellationToken cancellationToken)
     {
         if (path == "-")
         {
-            return await Console.In.ReadToEndAsync(cancellationToken);
+            // Console.In decodes with the console's code page; text piped in is read as UTF-8, as a file is.
+            if (!Console.IsInputRedirected)
+            {
+                return await ReadBoundedAsync(Console.In, cancellationToken);
+            }
+
+            using TextReader piped = PipedInput(Console.OpenStandardInput());
+            return await ReadBoundedAsync(piped, cancellationToken);
         }
 
         try
         {
-            return await File.ReadAllTextAsync(path, cancellationToken);
+            using var reader = new StreamReader(path);
+            return await ReadBoundedAsync(reader, cancellationToken);
         }
         catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException)
         {
             throw WriteException.Rejected("bodyFileUnreadable", "The --body-file could not be read.");
         }
+    }
+
+    internal static TextReader PipedInput(Stream input) => new StreamReader(input, new UTF8Encoding(encoderShouldEmitUTF8Identifier: false));
+
+    internal static async Task<string> ReadBoundedAsync(TextReader reader, CancellationToken cancellationToken)
+    {
+        char[] buffer = new char[MaxBodyFileLength + 1];
+        int length = 0;
+        int read;
+        while (length < buffer.Length && (read = await reader.ReadAsync(buffer.AsMemory(length), cancellationToken)) > 0)
+        {
+            length += read;
+        }
+
+        return length > MaxBodyFileLength
+            ? throw WriteException.Rejected("bodyFileTooLarge", $"The --body-file has more than {MaxBodyFileLength.ToString("N0", CultureInfo.InvariantCulture)} characters, more than this command takes.")
+            : new string(buffer, 0, length);
     }
 }

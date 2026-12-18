@@ -21,6 +21,10 @@ public interface IAdoWriteSession : IAsyncDisposable
     IPullRequestCreateClient PullRequestCreation { get; }
 
     IWorkItemEditClient WorkItemEdits { get; }
+
+    IPullRequestUpdateClient PullRequestUpdates { get; }
+
+    IPipelineWriteClient Pipelines { get; }
 }
 
 public interface IAdoWriteSessionFactory
@@ -81,7 +85,20 @@ internal sealed class AdoWriteSession : IAdoWriteSession
         Reviews = new SdkPullRequestReviewClient(_policyClient, _gitClient);
         PullRequestCreation = new SdkPullRequestCreateClient(_gitClient);
         WorkItemEdits = new SdkWorkItemEditClient(_workItemClient);
+        PullRequestUpdates = new SdkPullRequestUpdateClient(_gitClient);
+        _pipelinesClient = connection.GetClient<Microsoft.Azure.Pipelines.WebApi.PipelinesHttpClient>();
+        _buildClient = connection.GetClient<Microsoft.TeamFoundation.Build.WebApi.BuildHttpClient>();
+        _approvalClient = connection.GetClient<PipelineApprovalHttpClient>();
+        Pipelines = new SdkPipelineWriteClient(_pipelinesClient, _buildClient, _approvalClient);
     }
+
+    private readonly Microsoft.Azure.Pipelines.WebApi.PipelinesHttpClient _pipelinesClient;
+    private readonly Microsoft.TeamFoundation.Build.WebApi.BuildHttpClient _buildClient;
+    private readonly PipelineApprovalHttpClient _approvalClient;
+
+    public IPipelineWriteClient Pipelines { get; }
+
+    public IPullRequestUpdateClient PullRequestUpdates { get; }
 
     public IPullRequestCreateClient PullRequestCreation { get; }
 
@@ -101,6 +118,9 @@ internal sealed class AdoWriteSession : IAdoWriteSession
         _workItemClient.Dispose();
         _identityClient.Dispose();
         _policyClient.Dispose();
+        _pipelinesClient.Dispose();
+        _buildClient.Dispose();
+        _approvalClient.Dispose();
         _connection.Dispose();
         return ValueTask.CompletedTask;
     }

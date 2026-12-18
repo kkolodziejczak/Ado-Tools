@@ -40,7 +40,7 @@ Withheld fields come back as `null` or empty. `privacy show` shows what is allow
 | `list [--tag] [--assignee me\|none\|<name>] [--state] [--area] [--type] [--project] [--top] [--full]` | The matching work items, newest change first: short entries, or with `--full` the `show` document of each |
 | `type list [--project] [--full]` | The project's work-item types, such as Bug or a custom Defect; with `--full`, their states, fields and allowed state changes |
 | `list --wiql <query> [--top] [--full]` | The same, for your own flat WIQL query |
-| `project list`, `team list` | The projects and teams you can access |
+| `project list`, `team list`, `repository list [--project <name>]` | The projects, teams and Git repositories you can access |
 | `config`, `auth`, `privacy` | Settings, the stored token, and the content policy |
 
 ```powershell

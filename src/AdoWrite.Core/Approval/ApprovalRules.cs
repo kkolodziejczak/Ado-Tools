@@ -1,4 +1,5 @@
 using AdoWrite.Comments;
+using AdoWrite.Pipelines;
 using AdoWrite.Reviews;
 using AdoWrite.WorkItems;
 
@@ -21,7 +22,7 @@ public enum WriteRule
 /// <summary>
 /// The administrator's rule for each write command, read from <see cref="MachineApprovalSetting"/>.
 /// The value lists <c>&lt;command&gt;=&lt;allow|ask|deny&gt;</c> entries, separated by <c>;</c> or new
-/// lines, such as <c>pr vote=allow;work-item comment=deny</c>; <c>default=…</c> covers every command no
+/// lines, such as <c>pr vote=allow;work-item comment create=deny</c>; <c>default=…</c> covers every command no
 /// entry names, and is <c>ask</c> unless set. <c>off</c> on its own means <c>default=allow</c>. A value
 /// with any entry that can't be read is ignored as a whole, so every write asks, and
 /// <see cref="Problem"/> says why.
@@ -30,23 +31,48 @@ public sealed class ApprovalRules
 {
     private const string DefaultName = "default";
 
-    /// <summary>Every write command the tools ship, by the name a rule uses, with the JSON kind it returns.</summary>
-    public static IReadOnlyDictionary<string, string> Commands { get; } = new Dictionary<string, string>(StringComparer.Ordinal)
+    /// <summary>
+    /// Every write command the tools ship, by the name a rule uses, with the JSON kinds it returns:
+    /// <c>pr comment create</c> returns <c>pullRequestReply</c> when it posts in an existing thread.
+    /// </summary>
+    public static IReadOnlyDictionary<string, IReadOnlyList<string>> Commands { get; } = new Dictionary<string, IReadOnlyList<string>>(StringComparer.Ordinal)
     {
-        ["pr comment"] = CommentKinds.PullRequestComment,
-        ["pr create"] = CreateKinds.PullRequestCreate,
-        ["pr reply"] = CommentKinds.PullRequestReply,
-        ["pr requeue"] = ReviewKinds.PullRequestRequeue,
-        ["pr resolve"] = ThreadKinds.PullRequestResolve,
-        ["pr unresolve"] = ThreadKinds.PullRequestUnresolve,
-        ["pr vote"] = ReviewKinds.PullRequestVote,
-        ["work-item comment"] = CommentKinds.WorkItemComment,
-        ["work-item create"] = WorkItemKinds.WorkItemCreate,
-        ["work-item update"] = WorkItemKinds.WorkItemUpdate
+        ["pr comment create"] = [CommentKinds.PullRequestComment, CommentKinds.PullRequestReply],
+        ["pr comment update"] = [CommentEditKinds.PullRequestCommentUpdate],
+        ["pr create"] = [CreateKinds.PullRequestCreate],
+        ["pr update"] = [PullRequestUpdateKinds.PullRequestUpdate],
+        ["pr merge"] = [LifecycleKinds.PullRequestMerge],
+        ["pr abandon"] = [LifecycleKinds.PullRequestAbandon],
+        ["pr reactivate"] = [LifecycleKinds.PullRequestReactivate],
+        ["pr requeue"] = [ReviewKinds.PullRequestRequeue],
+        ["pr thread resolve"] = [ThreadKinds.PullRequestResolve],
+        ["pr thread unresolve"] = [ThreadKinds.PullRequestUnresolve],
+        ["pr vote"] = [ReviewKinds.PullRequestVote],
+        ["work-item comment create"] = [CommentKinds.WorkItemComment],
+        ["work-item comment update"] = [CommentEditKinds.WorkItemCommentUpdate],
+        ["work-item create"] = [WorkItemKinds.WorkItemCreate],
+        ["work-item update"] = [WorkItemKinds.WorkItemUpdate],
+        ["pipeline run create"] = [PipelineKinds.RunCreate],
+        ["pipeline run cancel"] = [PipelineKinds.RunCancel],
+        ["pipeline stage approve"] = [PipelineKinds.StageApprove],
+        ["pipeline stage reject"] = [PipelineKinds.StageReject]
     };
 
-    /// <summary>The name of the write command whose JSON kind is <paramref name="kind"/>, such as <c>pr comment</c>.</summary>
-    public static string CommandOf(string kind) => Commands.Single(command => command.Value == kind).Key;
+    /// <summary>Names of the commands before they were named resource first, with their new names.</summary>
+    private static readonly IReadOnlyDictionary<string, string> Renamed = new Dictionary<string, string>(StringComparer.Ordinal)
+    {
+        ["pr comment"] = "pr comment create",
+        ["pr reply"] = "pr comment create",
+        ["pr resolve"] = "pr thread resolve",
+        ["pr unresolve"] = "pr thread unresolve",
+        ["work-item comment"] = "work-item comment create"
+    };
+
+    /// <summary>Whether <paramref name="kind"/> is the JSON kind of a write command the tools ship.</summary>
+    public static bool IsWriteKind(string kind) => Commands.Values.Any(kinds => kinds.Contains(kind));
+
+    /// <summary>The name of the write command that returns the JSON kind <paramref name="kind"/>, such as <c>pr comment create</c>.</summary>
+    public static string CommandOf(string kind) => Commands.Single(command => command.Value.Contains(kind)).Key;
 
     private readonly IReadOnlyDictionary<string, WriteRule> _byKind;
     private readonly WriteRule _default;
@@ -70,21 +96,34 @@ public sealed class ApprovalRules
     /// <summary>The rule for the write command whose JSON kind is <paramref name="kind"/>.</summary>
     public WriteRule For(string kind) => _byKind.TryGetValue(kind, out WriteRule rule) ? rule : _default;
 
-    /// <summary>Why a denied write was denied: the command whose rule denies it, which for a reply sent with a status change may be <c>pr reply</c>.</summary>
-    public string DenialOf(string kind, bool postsReply) =>
-        For(kind) == WriteRule.Deny || !postsReply || kind is not (ThreadKinds.PullRequestResolve or ThreadKinds.PullRequestUnresolve)
-            ? $"This machine's administrator doesn't allow '{CommandOf(kind)}' writes."
-            : $"This machine's administrator doesn't allow 'pr reply' writes, and this '{CommandOf(kind)}' posts a reply.";
+    /// <summary>
+    /// The write commands one write does, its own first: a thread status change that replies
+    /// (<paramref name="postsReply"/>) also posts in its thread, and a comment posted resolved
+    /// (<paramref name="resolves"/>) also does <c>pr thread resolve</c>.
+    /// </summary>
+    /// <param name="editsWorkItems">A pull request created or updated with work items links them, which changes them too, so it also does <c>work-item update</c>.</param>
+    public static IReadOnlyList<string> KindsOf(string kind, bool postsReply, bool resolves, bool editsWorkItems = false) => kind switch
+    {
+        ThreadKinds.PullRequestResolve or ThreadKinds.PullRequestUnresolve when postsReply => [kind, CommentKinds.PullRequestReply],
+        CommentKinds.PullRequestComment when resolves => [kind, ThreadKinds.PullRequestResolve],
+        PullRequestUpdateKinds.PullRequestUpdate or CreateKinds.PullRequestCreate when editsWorkItems => [kind, WorkItemKinds.WorkItemUpdate],
+        _ => [kind]
+    };
 
     /// <summary>
-    /// The rule for one write: a thread status change that also replies (<paramref name="postsReply"/>)
-    /// follows the stricter of its own rule and the <c>pr reply</c> rule, so a reply is never let through
-    /// by another command's rule.
+    /// The rule for one write: the strictest rule of the commands it does (<see cref="KindsOf"/>), so
+    /// no command is let through by another command's rule.
     /// </summary>
-    public WriteRule For(string kind, bool postsReply) =>
-        postsReply && kind is ThreadKinds.PullRequestResolve or ThreadKinds.PullRequestUnresolve
-            ? (WriteRule)Math.Max((int)For(kind), (int)For(CommentKinds.PullRequestReply))
-            : For(kind);
+    public WriteRule For(IReadOnlyList<string> kinds) => kinds.Max(For);
+
+    /// <summary>Why a denied write was denied: the command whose rule denies it, which may be one the write does along with its own.</summary>
+    public string DenialOf(IReadOnlyList<string> kinds)
+    {
+        string denied = kinds.FirstOrDefault(kind => For(kind) == WriteRule.Deny) ?? kinds[0];
+        return denied == kinds[0]
+            ? $"This machine's administrator doesn't allow '{CommandOf(denied)}' writes."
+            : $"This machine's administrator doesn't allow '{CommandOf(denied)}' writes, and this '{CommandOf(kinds[0])}' {denied switch { CommentKinds.PullRequestReply => "posts a reply", WorkItemKinds.WorkItemUpdate => "links work items", _ => "resolves its thread" }}.";
+    }
 
     public static ApprovalRules Parse(string? value)
     {
@@ -117,11 +156,15 @@ public sealed class ApprovalRules
 
                 fallback = rule;
             }
-            else if (!Commands.TryGetValue(name, out string? kind))
+            else if (Renamed.TryGetValue(name, out string? renamed))
+            {
+                return Ignored($"'{name}' is now called '{renamed}'.");
+            }
+            else if (!Commands.TryGetValue(name, out IReadOnlyList<string>? kinds))
             {
                 return Ignored($"'{name}' is not a write command. The commands are: {string.Join(", ", Commands.Keys)}.");
             }
-            else if (!byKind.TryAdd(kind, rule))
+            else if (!kinds.All(kind => byKind.TryAdd(kind, rule)))
             {
                 return Ignored($"'{name}' is set twice.");
             }

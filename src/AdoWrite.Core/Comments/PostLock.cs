@@ -33,7 +33,8 @@ internal static class PostLock
                     bufferSize: 1,
                     OperatingSystem.IsWindows() ? FileOptions.DeleteOnClose : FileOptions.None);
             }
-            catch (IOException)
+            // Windows refuses a file whose delete is pending, as another run closes it, with access denied.
+            catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
             {
                 await Task.Delay(RetryDelay, cancellationToken);
             }

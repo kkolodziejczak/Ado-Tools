@@ -12,6 +12,6 @@ var application = new ToolComposition(
     toolKind: ToolKind.Write).CreateSlice(
     "ado-write-pr",
     PullRequestWriteModule.Definition,
-    [ApprovalModule.For("pr")]);
+    [ApprovalModule.For("pr"), BatchModule.Definition]);
 
 return await application.InvokeAsync(args, CancellationToken.None);

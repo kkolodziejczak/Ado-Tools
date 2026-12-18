@@ -55,6 +55,14 @@ public interface IPullRequestCommentClient
         int threadId,
         CommentThreadStatus status,
         CancellationToken cancellationToken);
+
+    /// <summary>Replaces the text of one comment; Azure DevOps allows it only for the comment's author.</summary>
+    Task<Comment> UpdateCommentAsync(
+        PullRequestLocation location,
+        int threadId,
+        int commentId,
+        string content,
+        CancellationToken cancellationToken);
 }
 
 /// <summary>Where a pull request lives. Every call after the lookup is scoped to it.</summary>
@@ -211,6 +219,22 @@ public sealed class SdkPullRequestCommentClient(GitHttpClient client) : IPullReq
             location.RepositoryId,
             location.PullRequestId,
             threadId,
+            userState: null,
+            cancellationToken);
+
+    public Task<Comment> UpdateCommentAsync(
+        PullRequestLocation location,
+        int threadId,
+        int commentId,
+        string content,
+        CancellationToken cancellationToken) =>
+        client.UpdateCommentAsync(
+            new Comment { Content = content },
+            location.ProjectId,
+            location.RepositoryId,
+            location.PullRequestId,
+            threadId,
+            commentId,
             userState: null,
             cancellationToken);
 }

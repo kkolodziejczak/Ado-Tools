@@ -51,6 +51,9 @@ internal sealed class PullRequestVoter(
             PullRequestVote.NameOf(stored),
             PullRequestVote.NameOf(previous),
             PullRequestLookup.BrowserUrl(organizationUrl, location),
-            voter.DisplayName);
+            voter.DisplayName)
+        {
+            PullRequestTitle = pullRequest.Title
+        };
     }
 }

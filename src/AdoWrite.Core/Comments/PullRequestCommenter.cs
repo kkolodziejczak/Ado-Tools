@@ -1,4 +1,7 @@
+using AdoRead.Output;
 using AdoWrite.AzureDevOps;
+using AdoWrite.Commands;
+using AdoWrite.Reviews;
 using Microsoft.TeamFoundation.SourceControl.WebApi;
 
 namespace AdoWrite.Comments;
@@ -22,23 +25,48 @@ internal sealed class PullRequestCommenter(IPullRequestCommentClient client, IPe
 
     private readonly CommentComposer _composer = new(people);
 
-    /// <summary>A new thread. With <paramref name="lines"/> it is attached to them in the latest iteration.</summary>
+    /// <summary>A new thread, left active. With <paramref name="lines"/> it is attached to them in the latest iteration.</summary>
     public async Task<PostedCommentDocument> CommentAsync(
         int pullRequestId,
         LineSelection? lines,
         CommentDraft draft,
+        CancellationToken cancellationToken) =>
+        (await CommentAsync(pullRequestId, lines, draft, resolved: false, cancellationToken)).Results.Single();
+
+    /// <summary>
+    /// A new thread. With <paramref name="lines"/> it is attached to them in the latest iteration. With
+    /// <paramref name="resolved"/> it is resolved right after it is created, so it never waits for an
+    /// answer; a comment an earlier run already posted gets its thread resolved, unless it already is.
+    /// </summary>
+    public async Task<WriteOutcome<PostedCommentDocument>> CommentAsync(
+        int pullRequestId,
+        LineSelection? lines,
+        CommentDraft draft,
+        bool resolved,
         CancellationToken cancellationToken)
     {
-        (_, PullRequestLocation location) = await PullRequestLookup.FindAsync(client, pullRequestId, cancellationToken);
+        (GitPullRequest pullRequest, PullRequestLocation location) = await PullRequestLookup.FindAsync(client, pullRequestId, cancellationToken);
         string key = draft.KeyFor(Target, pullRequestId, lines?.FilePath, lines?.Side, lines?.StartLine, lines?.EndLine);
-        using IDisposable postLock = await PostLock.AcquireAsync(organizationUrl, key, cancellationToken);
+        IDisposable postLock = await PostLock.AcquireAsync(organizationUrl, key, cancellationToken);
+        using var releasePostLock = new LockRelease(postLock);
         Person author = await _composer.GetAuthorAsync(cancellationToken);
         if (FindMarked(await GetThreadsAsync(location, cancellationToken), key, author) is { } earlier)
         {
-            return Result(CommentOutcomes.Duplicate, location, earlier.Thread.Id, earlier.Comment.Id, AnchorOf(earlier.Thread), key, author) with
+            PostedCommentDocument duplicate = Result(CommentOutcomes.Duplicate, pullRequest, location, earlier.Thread.Id, earlier.Comment.Id, PullRequestThreadDocument.AnchorOf(earlier.Thread), key, author) with
             {
                 Notice = CommentComposer.DuplicateNotice(draft, author, earlier.Comment.Content)
             };
+            if (!resolved)
+            {
+                return new([duplicate]);
+            }
+
+            // Nothing is posted any more, so the comment's lock goes before the thread's, which 'pr thread
+            // resolve' and 'unresolve' take too: they never both decide from the same old status.
+            releasePostLock.Release();
+            using IDisposable statusLock = await PostLock.AcquireAsync(organizationUrl, $"thread-status:{pullRequestId}:{earlier.Thread.Id}", cancellationToken);
+            CommentThreadStatus status = (await GetThreadsAsync(location, cancellationToken)).FirstOrDefault(thread => thread.Id == earlier.Thread.Id)?.Status ?? earlier.Thread.Status;
+            return await ResolveAsync(location, earlier.Thread.Id, status, duplicate, draft.DryRun, cancellationToken);
         }
 
         LineAnchor? anchor = lines is null ? null : await AnchorAsync(location, lines, draft.ApprovedIterationId, cancellationToken);
@@ -50,15 +78,17 @@ internal sealed class PullRequestCommenter(IPullRequestCommentClient client, IPe
             cancellationToken);
         if (draft.DryRun)
         {
-            return Result(CommentOutcomes.Preview, location, null, null, anchor?.Document, key, author, comment);
+            PostedCommentDocument preview = Result(CommentOutcomes.Preview, pullRequest, location, null, null, anchor?.Document, key, author, comment);
+            return new([resolved ? preview with { ThreadStatus = ThreadStatuses.NameOf(CommentThreadStatus.Fixed) } : preview]);
         }
 
         GitPullRequestCommentThread created = await AzureDevOpsCall.RunAsync(
             () => client.CreateThreadAsync(location, NewThread(comment.Text, anchor), cancellationToken),
             cancellationToken);
         Comment? first = created.Comments?.FirstOrDefault();
-        return Result(
+        PostedCommentDocument posted = Result(
             CommentOutcomes.Created,
+            pullRequest,
             location,
             created.Id,
             first?.Id,
@@ -67,6 +97,54 @@ internal sealed class PullRequestCommenter(IPullRequestCommentClient client, IPe
             author,
             comment,
             markerKept: CommentMarker.Marks(first?.Content, key));
+        return resolved
+            ? await ResolveAsync(location, created.Id, CommentThreadStatus.Active, posted, dryRun: false, cancellationToken)
+            : new([posted]);
+    }
+
+    /// <summary>
+    /// Resolves the thread of a posted comment, unless it already is. The comment stays posted when the
+    /// status can't be set, so the result is partial and the error says why; running the command again
+    /// finds the comment and only resolves its thread.
+    /// </summary>
+    private async Task<WriteOutcome<PostedCommentDocument>> ResolveAsync(
+        PullRequestLocation location,
+        int threadId,
+        CommentThreadStatus previous,
+        PostedCommentDocument comment,
+        bool dryRun,
+        CancellationToken cancellationToken)
+    {
+        PostedCommentDocument WithStatus(CommentThreadStatus status) =>
+            comment with { ThreadStatus = ThreadStatuses.NameOf(status), PreviousThreadStatus = ThreadStatuses.NameOf(previous) };
+
+        if (ThreadStatuses.IsResolved(previous))
+        {
+            return new([WithStatus(previous)]);
+        }
+
+        if (dryRun)
+        {
+            return new([WithStatus(CommentThreadStatus.Fixed)]);
+        }
+
+        try
+        {
+            await AzureDevOpsCall.RunAsync(
+                () => client.UpdateThreadStatusAsync(location, threadId, CommentThreadStatus.Fixed, cancellationToken),
+                cancellationToken);
+        }
+        catch (WriteException exception)
+        {
+            return new([WithStatus(previous)], exception.ToError());
+        }
+        catch (OperationCanceledException)
+        {
+            // The whole command's time ran out during the status change, which may still have reached Azure DevOps.
+            return new([WithStatus(previous)], new SearchError("azureDevOps", null, "timeout", WriteException.TimeoutMessage, true));
+        }
+
+        return new([WithStatus(CommentThreadStatus.Fixed)]);
     }
 
     /// <summary>A reply to the first comment of an existing thread, so a conversation keeps one thread.</summary>
@@ -76,22 +154,25 @@ internal sealed class PullRequestCommenter(IPullRequestCommentClient client, IPe
         CommentDraft draft,
         CancellationToken cancellationToken)
     {
-        (_, PullRequestLocation location) = await PullRequestLookup.FindAsync(client, pullRequestId, cancellationToken);
+        (GitPullRequest pullRequest, PullRequestLocation location) = await PullRequestLookup.FindAsync(client, pullRequestId, cancellationToken);
         string key = draft.KeyFor("pullRequestReply", pullRequestId, threadId);
         using IDisposable postLock = await PostLock.AcquireAsync(organizationUrl, key, cancellationToken);
         IReadOnlyList<GitPullRequestCommentThread> threads = await GetThreadsAsync(location, cancellationToken);
-        GitPullRequestCommentThread thread = threads.FirstOrDefault(candidate => candidate.Id == threadId)
+        GitPullRequestCommentThread thread = threads.FirstOrDefault(candidate => candidate.Id == threadId && candidate.IsDeleted != true)
             ?? throw WriteException.NotFound(
                 "threadNotFound",
                 $"Pull request {pullRequestId} has no thread {threadId}. Read the pull request to find its thread IDs.");
         Person author = await _composer.GetAuthorAsync(cancellationToken);
         if (FindMarked(threads, key, author) is { } earlier)
         {
-            return Result(CommentOutcomes.Duplicate, location, earlier.Thread.Id, earlier.Comment.Id, AnchorOf(earlier.Thread), key, author) with
+            return Result(CommentOutcomes.Duplicate, pullRequest, location, earlier.Thread.Id, earlier.Comment.Id, PullRequestThreadDocument.AnchorOf(earlier.Thread), key, author) with
             {
-                Notice = CommentComposer.DuplicateNotice(draft, author, earlier.Comment.Content)
+                Notice = CommentComposer.DuplicateNotice(draft, author, earlier.Comment.Content),
+                Thread = PullRequestThreadDocument.Of(earlier.Thread)
             };
         }
+
+        PullRequestThreadDocument repliedTo = PullRequestThreadDocument.Of(thread);
 
         ComposedComment comment = await _composer.ComposeAsync(
             draft,
@@ -101,7 +182,7 @@ internal sealed class PullRequestCommenter(IPullRequestCommentClient client, IPe
             cancellationToken);
         if (draft.DryRun)
         {
-            return Result(CommentOutcomes.Preview, location, threadId, null, null, key, author, comment);
+            return Result(CommentOutcomes.Preview, pullRequest, location, threadId, null, null, key, author, comment) with { Thread = repliedTo };
         }
 
         var reply = new Comment
@@ -115,6 +196,7 @@ internal sealed class PullRequestCommenter(IPullRequestCommentClient client, IPe
             cancellationToken);
         return Result(
             CommentOutcomes.Created,
+            pullRequest,
             location,
             threadId,
             created.Id,
@@ -122,7 +204,8 @@ internal sealed class PullRequestCommenter(IPullRequestCommentClient client, IPe
             key,
             author,
             comment,
-            markerKept: CommentMarker.Marks(created.Content, key));
+            markerKept: CommentMarker.Marks(created.Content, key)) with
+        { Thread = repliedTo };
     }
 
     /// <summary>
@@ -269,23 +352,6 @@ internal sealed class PullRequestCommenter(IPullRequestCommentClient client, IPe
         return null;
     }
 
-    /// <summary>The lines an earlier thread is attached to, as Azure DevOps stored them.</summary>
-    private static CommentAnchorDocument? AnchorOf(GitPullRequestCommentThread thread)
-    {
-        CommentThreadContext? context = thread.ThreadContext;
-        bool right = context?.RightFileStart is not null;
-        CommentPosition? start = right ? context!.RightFileStart : context?.LeftFileStart;
-        CommentPosition? end = right ? context!.RightFileEnd : context?.LeftFileEnd;
-        return context?.FilePath is null || start is null || end is null
-            ? null
-            : new CommentAnchorDocument(
-                context.FilePath,
-                right ? LineSelection.Right : LineSelection.Left,
-                start.Line,
-                end.Line,
-                thread.PullRequestThreadContext?.IterationContext?.SecondComparingIteration ?? 0);
-    }
-
     private static GitPullRequestCommentThread NewThread(string text, LineAnchor? anchor)
     {
         var thread = new GitPullRequestCommentThread
@@ -323,6 +389,7 @@ internal sealed class PullRequestCommenter(IPullRequestCommentClient client, IPe
 
     private PostedCommentDocument Result(
         string outcome,
+        GitPullRequest pullRequest,
         PullRequestLocation location,
         int? threadId,
         int? commentId,
@@ -344,7 +411,24 @@ internal sealed class PullRequestCommenter(IPullRequestCommentClient client, IPe
             key,
             author.DisplayName,
             markerKept,
-            outcome == CommentOutcomes.Preview ? comment?.Text : null);
+            outcome == CommentOutcomes.Preview ? comment?.Text : null)
+        {
+            TargetTitle = pullRequest.Title
+        };
 
     private sealed record LineAnchor(CommentAnchorDocument Document, int ChangeTrackingId, int EndOffset);
+}
+
+/// <summary>Releases a lock once, early or when disposed.</summary>
+internal sealed class LockRelease(IDisposable held) : IDisposable
+{
+    private IDisposable? _held = held;
+
+    public void Release()
+    {
+        _held?.Dispose();
+        _held = null;
+    }
+
+    public void Dispose() => Release();
 }

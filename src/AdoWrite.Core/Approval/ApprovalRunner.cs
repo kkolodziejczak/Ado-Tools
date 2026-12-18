@@ -28,20 +28,24 @@ public sealed class ApprovalRunner(
     /// <summary>Every run of this window uses the token its first run read, so the post goes out as the account the dry run showed.</summary>
     private readonly FirstReadVault _vault = new(credentialVault ?? CredentialVault.ForCurrentPlatform());
 
-    public async Task<JsonElement> RunAsync(ApprovalRequest request, bool preview, CancellationToken cancellationToken)
+    public async Task<JsonElement> RunAsync(ApprovalRequest request, bool preview, CancellationToken cancellationToken) =>
+        (await RunWithExitCodeAsync(request, preview, cancellationToken)).Envelope;
+
+    /// <summary>Like <see cref="RunAsync"/>, with the exit code the command ended with.</summary>
+    internal async Task<(JsonElement Envelope, int ExitCode)> RunWithExitCodeAsync(ApprovalRequest request, bool preview, CancellationToken cancellationToken)
     {
         if (resources is not null && !resources.Contains(request.Command[0]))
         {
-            return Error(
+            return (Error(
                 "writeNotInThisTool",
-                $"This tool posts only {string.Join(" and ", resources.Order(StringComparer.Ordinal))} writes, and this is a {request.Command[0]} write. Nothing was posted.");
+                $"This tool posts only {string.Join(" and ", resources.Order(StringComparer.Ordinal))} writes, and this is a {request.Command[0]} write. Nothing was posted."), ExitCodes.Error);
         }
 
         ApprovalRules current = rules?.Invoke() ?? ApprovalRules.AskForEveryWrite;
-        bool postsReply = request.Option("--body") is not null;
-        if (current.For(request.Kind, postsReply) == WriteRule.Deny)
+        IReadOnlyList<string> kinds = ApprovalRules.KindsOf(request.Kind, postsReply: request.Option("--body") is not null, resolves: request.Flag("--resolved"), editsWorkItems: request.Option("--work-item") is not null);
+        if (current.For(kinds) == WriteRule.Deny)
         {
-            return Error("writeDenied", $"{current.DenialOf(request.Kind, postsReply)} Nothing was posted.");
+            return (Error("writeDenied", $"{current.DenialOf(kinds)} Nothing was posted."), ExitCodes.Error);
         }
 
         AdoReadConfiguration configuration;
@@ -51,21 +55,21 @@ public sealed class ApprovalRunner(
         }
         catch (ConfigurationException exception)
         {
-            return Error(exception.Code, exception.Message);
+            return (Error(exception.Code, exception.Message), ExitCodes.Error);
         }
 
         if (configuration.OrganizationUrl != request.Organization)
         {
-            return Error(
+            return (Error(
                 "organizationChanged",
-                $"The configuration now points to {configuration.OrganizationUrl}, but this write was requested for {request.Organization}. Nothing was posted.");
+                $"The configuration now points to {configuration.OrganizationUrl}, but this write was requested for {request.Organization}. Nothing was posted."), ExitCodes.Error);
         }
 
         if (_vault.ChangedSinceFirstRead(CredentialAccount.For(request.Organization)))
         {
-            return Error(
+            return (Error(
                 "tokenChanged",
-                $"The token for {request.Organization} was replaced or removed since this window read it. Nothing was posted; ask for the write again.");
+                $"The token for {request.Organization} was replaced or removed since this window read it. Nothing was posted; ask for the write again."), ExitCodes.Error);
         }
 
         // The post sends only what the person approved; a dry run sends nothing either way.
@@ -83,14 +87,19 @@ public sealed class ApprovalRunner(
                 "ado-write",
                 [
                     PullRequestWriteModule.Create(sessionFactory, approval),
-                    WorkItemWriteModule.Create(sessionFactory, approval)
+                    WorkItemWriteModule.Create(sessionFactory, approval),
+                    PipelineWriteModule.Create(sessionFactory, approval)
                 ]);
         // The window's own options come first, so no saved argument, even one left waiting for a value, can take them.
         string[] arguments = [.. request.Command, .. preview ? ["--dry-run"] : Array.Empty<string>(), "--compact", .. request.Arguments];
-        await application.InvokeAsync(arguments, cancellationToken);
+        int exitCode = await application.InvokeAsync(arguments, cancellationToken);
         using JsonDocument document = JsonDocument.Parse(output.ToString());
-        return document.RootElement.Clone();
+        return (document.RootElement.Clone(), exitCode);
     }
+
+    /// <summary>A failure while posting: part of the write may have reached Azure DevOps.</summary>
+    internal static JsonElement Failure(string code, string message) =>
+        JsonSerializer.SerializeToElement(new { status = "error", errors = new[] { new { code, message } } });
 
     /// <summary>A refusal of this window's own, before any request: nothing reached Azure DevOps.</summary>
     internal static JsonElement Error(string code, string message) =>

@@ -35,8 +35,8 @@ public sealed class ApprovalPromptTests : IDisposable
     [Fact]
     public async Task Enter_PostsTheWriteOnlyAfterItsDryRunWasShown()
     {
-        string id = await Save("pr", "comment", "42", "--body", "Why twice?", "--agent", "Claude Opus 5.5");
-        var console = new ScriptedConsole(ConsoleKey.Enter);
+        string id = await Save("pr", "comment", "create", "42", "--body", "Why twice?", "--agent", "Claude Opus 5.5");
+        var console = new ScriptedConsole(Post);
         int postedBeforeEnter = -1;
         console.BeforeKey = index => postedBeforeEnter = index == 0 ? _session.FakePullRequests.CreatedThreads.Count : postedBeforeEnter;
 
@@ -48,33 +48,86 @@ public sealed class ApprovalPromptTests : IDisposable
         Assert.Contains($"Posted as: {Fabricated.Author.DisplayName}", read);
         Assert.Contains("Requested by: Claude Opus 5.5", read);
         Assert.Contains("  Why twice?", read);
-        Assert.Contains(ApprovalScreen.ReadyKeys, read);
+        Assert.Contains(ApprovalScreen.PostKeys("47"), read);
         Assert.Equal(0, postedBeforeEnter);
         Assert.Single(_session.FakePullRequests.CreatedThreads);
         Assert.Contains("Done: created · ", console.LastScreen);
     }
 
-    [Theory]
-    [InlineData(ConsoleKey.Escape)]
-    [InlineData(ConsoleKey.N)]
-    [InlineData(ConsoleKey.Spacebar)]
-    public async Task AnyOtherKey_CancelsAndNothingIsPosted(ConsoleKey key)
+    [Fact]
+    public async Task EscThenEnter_CancelsAndNothingIsPosted()
     {
-        string id = await Save("work-item", "comment", "7", "--body", "Not this one");
+        string id = await Save("work-item", "comment", "create", "7", "--body", "Not this one");
+        var console = new ScriptedConsole(Cancel);
 
-        await Prompt(new ScriptedConsole(key), id);
+        await Prompt(console, id);
 
         Assert.Empty(_session.FakeWorkItems.Added);
         Assert.Empty(Directory.GetDirectories(_root));
+        Assert.Equal(2, console.Reads.Count);
+    }
+
+    [Theory]
+    [InlineData(ConsoleKey.Enter)]
+    [InlineData(ConsoleKey.Escape)]
+    [InlineData(ConsoleKey.N)]
+    [InlineData(ConsoleKey.Spacebar)]
+    public async Task NoSingleKey_DecidesTheWrite(ConsoleKey key)
+    {
+        string id = await Save("work-item", "comment", "create", "7", "--body", "Not this one");
+        var console = new ScriptedConsole([key, key == ConsoleKey.Escape ? ConsoleKey.Spacebar : ConsoleKey.Escape, ConsoleKey.Spacebar, .. Post]);
+
+        await Prompt(console, id);
+
+        Assert.Single(_session.FakeWorkItems.Added);
+    }
+
+    [Fact]
+    public async Task AWrongCode_ClearsTheEntryAndCancelsNothing()
+    {
+        string id = await Save("pr", "comment", "create", "42", "--body", "Typed twice");
+        var console = new ScriptedConsole([ConsoleKey.D4, ConsoleKey.D1, ConsoleKey.Enter, .. Post]);
+
+        await Prompt(console, id);
+
+        Assert.Contains("Code 41 is not 47. Type it again.", console.Screens.Single(screen => screen.Contains("Code 41", StringComparison.Ordinal)));
+        Assert.Single(_session.FakePullRequests.CreatedThreads);
+    }
+
+    [Fact]
+    public async Task Backspace_CorrectsATypedDigit()
+    {
+        string id = await Save("pr", "comment", "create", "42", "--body", "Corrected");
+        var console = new ScriptedConsole(ConsoleKey.D4, ConsoleKey.D1, ConsoleKey.Backspace, ConsoleKey.NumPad7, ConsoleKey.Enter);
+
+        await Prompt(console, id);
+
+        Assert.Single(_session.FakePullRequests.CreatedThreads);
+    }
+
+    [Fact]
+    public async Task TheCode_IsShownInLargeDigitsAndNamedInTheKeys()
+    {
+        string id = await Save("pr", "comment", "create", "42", "--body", "Read me");
+        var console = new ScriptedConsole(Cancel);
+
+        await Prompt(console, id);
+
+        string[] screen = console.Screens[1].Split('\n');
+        Assert.Equal(
+            new[] { "  ██  ██  ▀▀▀▀██", "  ▀▀▀▀██      ██", "      ▀▀      ▀▀" },
+            screen.SkipWhile(line => !line.Contains('█', StringComparison.Ordinal)).Take(3).Select(row => row.TrimEnd()));
+        Assert.Equal(ApprovalScreen.PostKeys("47"), screen[^2]);
+        Assert.Equal("Code: _", screen[^1]);
     }
 
     [Fact]
     public async Task Window_DeletesTheWriteWhenItCloses_SoNoOtherWindowCanPostIt()
     {
-        string id = await Save("pr", "comment", "42", "--body", "Once");
+        string id = await Save("pr", "comment", "create", "42", "--body", "Once");
 
-        await Prompt(new ScriptedConsole(ConsoleKey.Enter, ConsoleKey.Enter), id);
-        await Prompt(new ScriptedConsole(ConsoleKey.Enter, ConsoleKey.Enter), id);
+        await Prompt(new ScriptedConsole([.. Post, .. Post]), id);
+        await Prompt(new ScriptedConsole([.. Post, .. Post]), id);
 
         Assert.Single(_session.FakePullRequests.CreatedThreads);
     }
@@ -82,8 +135,8 @@ public sealed class ApprovalPromptTests : IDisposable
     [Fact]
     public async Task FailedDryRun_CannotBePosted()
     {
-        string id = await Save("pr", "reply", "42", "--thread", "999", "--body", "Nobody home");
-        var console = new ScriptedConsole(ConsoleKey.Enter, ConsoleKey.Enter);
+        string id = await Save("pr", "comment", "create", "42", "--thread", "999", "--body", "Nobody home");
+        var console = new ScriptedConsole([.. Post, .. Post]);
 
         await Prompt(console, id);
 
@@ -96,8 +149,8 @@ public sealed class ApprovalPromptTests : IDisposable
     public async Task Changed_SinceTheDryRunWasRead_IsShownAgainAndNeedsAnotherEnter()
     {
         AddThread(7, CommentThreadStatus.Active);
-        string id = await Save("pr", "resolve", "42", "--thread", "7");
-        var console = new ScriptedConsole(ConsoleKey.Enter, ConsoleKey.Escape);
+        string id = await Save("pr", "thread", "resolve", "42", "--thread", "7");
+        var console = new ScriptedConsole([.. Post, .. Cancel]);
         console.BeforeKey = index =>
         {
             if (index == 0)
@@ -114,31 +167,32 @@ public sealed class ApprovalPromptTests : IDisposable
     }
 
     [Fact]
-    public async Task Enter_CountsOnlyAfterTheWriteWasShownForTwoSeconds()
+    public async Task TheCode_IsShownOnlyAfterTheWriteWasShownForTwoSeconds()
     {
-        string id = await Save("pr", "comment", "42", "--body", "Read me first");
-        var console = new ScriptedConsole(ConsoleKey.Enter);
+        string id = await Save("pr", "comment", "create", "42", "--body", "Read me first");
+        var console = new ScriptedConsole(Post);
 
-        await new ApprovalPrompt(_pending, Runner(), console).RunAsync(id, CancellationToken.None);
+        await new ApprovalPrompt(_pending, Runner(), console, codes: () => 47).RunAsync(id, CancellationToken.None);
 
         Assert.Equal([TimeSpan.FromSeconds(1), TimeSpan.FromSeconds(1)], console.Waits.Select(wait => wait.Duration));
-        Assert.All(console.Waits, wait => Assert.Contains("Read it first: Enter works in", wait.Screen));
-        Assert.All(console.Waits, wait => Assert.DoesNotContain(ApprovalScreen.ReadyKeys, wait.Screen));
+        Assert.All(console.Waits, wait => Assert.Contains("Read it first: the code to post it shows in", wait.Screen));
+        Assert.All(console.Waits, wait => Assert.DoesNotContain("type 47", wait.Screen));
+        Assert.All(console.Waits, wait => Assert.DoesNotContain("Code: ", wait.Screen));
         Assert.Equal(0, console.Waits[^1].ReadsBefore);
         Assert.True(console.Reads[0].DiscardedAfterLastDraw);
         Assert.Single(_session.FakePullRequests.CreatedThreads);
     }
 
     [Fact]
-    public async Task AnyOtherKey_PressedDuringTheCountdown_Cancels()
+    public async Task KeysTypedDuringTheCountdown_DoNotCount_EvenTheRightCode()
     {
-        string id = await Save("pr", "comment", "42", "--body", "Not this");
-        var console = new ScriptedConsole(ConsoleKey.Enter) { TypedDuringWaits = [ConsoleKey.Escape] };
+        string id = await Save("pr", "comment", "create", "42", "--body", "Not this");
+        var console = new ScriptedConsole(Cancel) { TypedDuringWaits = [.. Post] };
 
-        await new ApprovalPrompt(_pending, Runner(), console).RunAsync(id, CancellationToken.None);
+        await new ApprovalPrompt(_pending, Runner(), console, codes: () => 47).RunAsync(id, CancellationToken.None);
 
         Assert.Empty(_session.FakePullRequests.CreatedThreads);
-        Assert.Empty(console.Reads);
+        Assert.Equal([ConsoleKey.Escape, ConsoleKey.Enter], console.Reads.Select(read => read.Key).Take(2));
     }
 
     [Fact]
@@ -148,11 +202,11 @@ public sealed class ApprovalPromptTests : IDisposable
         await File.WriteAllBytesAsync(chart, [1, 2, 3]);
         AddThread(7, CommentThreadStatus.Active);
         _session.FakePullRequests.KeepsCreated = true;
-        string first = await Save("pr", "resolve", "42", "--thread", "7", "--body", "Done", "--attach", chart);
-        await Prompt(new ScriptedConsole(ConsoleKey.Enter), first);
+        string first = await Save("pr", "thread", "resolve", "42", "--thread", "7", "--body", "Done", "--attach", chart);
+        await Prompt(new ScriptedConsole(Post), first);
         _session.FakePullRequests.ChangeStatusElsewhere(7, CommentThreadStatus.Active);
-        string again = await Save("pr", "resolve", "42", "--thread", "7", "--body", "Done", "--attach", chart);
-        var console = new ScriptedConsole(ConsoleKey.Enter);
+        string again = await Save("pr", "thread", "resolve", "42", "--thread", "7", "--body", "Done", "--attach", chart);
+        var console = new ScriptedConsole(Post);
 
         await Prompt(console, again);
 
@@ -165,8 +219,8 @@ public sealed class ApprovalPromptTests : IDisposable
     [Fact]
     public async Task PersonMentionedByMailAndById_IsShownAndPostedOnce()
     {
-        string id = await Save("work-item", "comment", "7", "--body", "Hi", "--mention", "reviewer@example.com", "--mention", Fabricated.Reviewer.Id.ToString());
-        var console = new ScriptedConsole(ConsoleKey.Enter);
+        string id = await Save("work-item", "comment", "create", "7", "--body", "Hi", "--mention", "reviewer@example.com", "--mention", Fabricated.Reviewer.Id.ToString());
+        var console = new ScriptedConsole(Post);
 
         await Prompt(console, id);
 
@@ -178,22 +232,23 @@ public sealed class ApprovalPromptTests : IDisposable
     [Fact]
     public async Task KeysTypedBeforeAScreenWasShown_NeverDecideIt()
     {
-        string id = await Save("pr", "comment", "42", "--body", "Read me first");
-        var console = new ScriptedConsole(ConsoleKey.Enter, ConsoleKey.Enter);
+        string id = await Save("pr", "comment", "create", "42", "--body", "Read me first");
+        var console = new ScriptedConsole([.. Post, .. Post]);
 
         await Prompt(console, id);
 
-        Assert.All(console.Reads, read => Assert.True(read.DiscardedAfterLastDraw));
+        Assert.True(console.Reads[0].DiscardedAfterLastDraw);
+        Assert.True(console.Reads[^1].DiscardedAfterLastDraw);
     }
 
     [Fact]
     public async Task OrganizationChanged_AfterTheWriteWasRequested_CannotBePosted()
     {
-        string id = await Save("work-item", "comment", "7", "--body", "Internal note");
-        var console = new ScriptedConsole(ConsoleKey.Enter);
+        string id = await Save("work-item", "comment", "create", "7", "--body", "Internal note");
+        var console = new ScriptedConsole(Post);
         var other = new FixedConfigurationStore { Organization = new Uri("https://dev.azure.com/second/") };
 
-        await new ApprovalPrompt(_pending, new ApprovalRunner(other, _factory, _vault, new FakeTokenOwners(), TimeProvider.System), console, enterDelaySeconds: 0)
+        await new ApprovalPrompt(_pending, new ApprovalRunner(other, _factory, _vault, new FakeTokenOwners(), TimeProvider.System), console, enterDelaySeconds: 0, codes: () => 47)
             .RunAsync(id, CancellationToken.None);
 
         Assert.Empty(_session.FakeWorkItems.Added);
@@ -203,7 +258,7 @@ public sealed class ApprovalPromptTests : IDisposable
     [Fact]
     public async Task Post_IsRefused_WhenTheTokenWasReplacedSinceTheDryRun()
     {
-        string id = await Save("work-item", "comment", "7", "--body", "As me");
+        string id = await Save("work-item", "comment", "create", "7", "--body", "As me");
         _factory.BeforeSession = session =>
         {
             if (session == 2)
@@ -211,7 +266,7 @@ public sealed class ApprovalPromptTests : IDisposable
                 _vault.Write(CredentialAccount.For(Fabricated.Organization), "someone-elses-token");
             }
         };
-        var console = new ScriptedConsole(ConsoleKey.Enter);
+        var console = new ScriptedConsole(Post);
 
         await Prompt(console, id);
 
@@ -223,7 +278,7 @@ public sealed class ApprovalPromptTests : IDisposable
     [Fact]
     public async Task Post_IsRefused_WhenTheTokenWasRemovedSinceTheDryRun()
     {
-        string id = await Save("work-item", "comment", "7", "--body", "Logged out");
+        string id = await Save("work-item", "comment", "create", "7", "--body", "Logged out");
         _factory.BeforeSession = session =>
         {
             if (session == 2)
@@ -231,7 +286,7 @@ public sealed class ApprovalPromptTests : IDisposable
                 _vault.Remove(CredentialAccount.For(Fabricated.Organization));
             }
         };
-        var console = new ScriptedConsole(ConsoleKey.Enter);
+        var console = new ScriptedConsole(Post);
 
         await Prompt(console, id);
 
@@ -242,12 +297,12 @@ public sealed class ApprovalPromptTests : IDisposable
     [Fact]
     public async Task ARefusalBeforeAnythingWasSent_DoesNotWarnThatPartMayHaveReachedAzureDevOps()
     {
-        string id = await Save("pr", "comment", "42", "--body", "Denied while open");
+        string id = await Save("pr", "comment", "create", "42", "--body", "Denied while open");
         int reads = 0;
-        var console = new ScriptedConsole(ConsoleKey.Enter);
-        var runner = new ApprovalRunner(new FixedConfigurationStore(), _factory, _vault, new FakeTokenOwners(), TimeProvider.System, rules: () => ApprovalRules.Parse(++reads >= 3 ? "pr comment=deny" : ""));
+        var console = new ScriptedConsole(Post);
+        var runner = new ApprovalRunner(new FixedConfigurationStore(), _factory, _vault, new FakeTokenOwners(), TimeProvider.System, rules: () => ApprovalRules.Parse(++reads >= 3 ? "pr comment create=deny" : ""));
 
-        await new ApprovalPrompt(_pending, runner, console, enterDelaySeconds: 0).RunAsync(id, CancellationToken.None);
+        await new ApprovalPrompt(_pending, runner, console, enterDelaySeconds: 0, codes: () => 47).RunAsync(id, CancellationToken.None);
 
         Assert.Contains("writeDenied", console.LastScreen);
         Assert.DoesNotContain("may have reached", console.LastScreen);
@@ -256,11 +311,11 @@ public sealed class ApprovalPromptTests : IDisposable
     [Fact]
     public async Task SliceTool_RunsOnlyItsOwnWrites()
     {
-        string id = await Save("pr", "comment", "42", "--body", "Not for the work-item tool");
-        var console = new ScriptedConsole(ConsoleKey.Enter);
+        string id = await Save("pr", "comment", "create", "42", "--body", "Not for the work-item tool");
+        var console = new ScriptedConsole(Post);
         var workItemsOnly = new ApprovalRunner(new FixedConfigurationStore(), _factory, _vault, new FakeTokenOwners(), TimeProvider.System, resources: new HashSet<string> { "work-item" });
 
-        await new ApprovalPrompt(_pending, workItemsOnly, console, enterDelaySeconds: 0).RunAsync(id, CancellationToken.None);
+        await new ApprovalPrompt(_pending, workItemsOnly, console, enterDelaySeconds: 0, codes: () => 47).RunAsync(id, CancellationToken.None);
 
         Assert.Empty(_session.FakePullRequests.CreatedThreads);
         Assert.Contains("writeNotInThisTool", console.LastScreen);
@@ -269,8 +324,8 @@ public sealed class ApprovalPromptTests : IDisposable
     [Fact]
     public async Task FailedPost_IsReportedAsNotPosted()
     {
-        string id = await Save("work-item", "comment", "7", "--body", "Will fail");
-        var console = new ScriptedConsole(ConsoleKey.Enter);
+        string id = await Save("work-item", "comment", "create", "7", "--body", "Will fail");
+        var console = new ScriptedConsole(Post);
         console.BeforeKey = index =>
         {
             if (index == 0)
@@ -290,7 +345,7 @@ public sealed class ApprovalPromptTests : IDisposable
     {
         string chart = Path.Combine(Directory.CreateDirectory(Path.Combine(_root, "agent")).FullName, "chart.png");
         await File.WriteAllBytesAsync(chart, [1, 2, 3]);
-        string id = await Save("work-item", "comment", "7", "--body", "See chart", "--attach", chart);
+        string id = await Save("work-item", "comment", "create", "7", "--body", "See chart", "--attach", chart);
         string copy = Assert.Single(Directory.GetFiles(Path.Combine(_root, id, "attachments"), "*", SearchOption.AllDirectories));
         // The second dry run has read the copy when its session opens; the post reads it again.
         _factory.BeforeSession = session =>
@@ -300,7 +355,7 @@ public sealed class ApprovalPromptTests : IDisposable
                 File.WriteAllBytes(copy, [6, 6, 6]);
             }
         };
-        var console = new ScriptedConsole(ConsoleKey.Enter);
+        var console = new ScriptedConsole(Post);
 
         await Prompt(console, id);
 
@@ -315,7 +370,7 @@ public sealed class ApprovalPromptTests : IDisposable
         string id = await Save(
             "work-item", "create", "--project", Fabricated.Project, "--type", "Bug", "--title", "Login fails", "--body", "Open the app",
             "--tag", "payments", "--field", "Microsoft.VSTS.Common.Priority=2");
-        var console = new ScriptedConsole(ConsoleKey.Enter);
+        var console = new ScriptedConsole(Post);
 
         await Prompt(console, id);
 
@@ -337,17 +392,159 @@ public sealed class ApprovalPromptTests : IDisposable
     {
         _session.FakeWorkItemEdits.Items[Fabricated.WorkItemId] = Commands.WorkItemUpdateToolTests.BugIn("New");
         string id = await Save("work-item", "update", "7", "--state", "Closed", "--reason", "Fixed");
-        var console = new ScriptedConsole(ConsoleKey.Enter);
+        var console = new ScriptedConsole(Post);
 
         await Prompt(console, id);
 
         string read = console.Screens[1];
-        Assert.Contains("Work item 7 · state Closed", read);
+        Assert.Contains("Work item 7 · update, state Closed", read);
         Assert.Contains("Bug 7: Login fails", read);
-        Assert.Contains("State: New → Closed (reason: Fixed)", read);
+        Assert.Contains("State: New → Closed\n  Reason: (none) → Fixed", read);
         var sent = _session.FakeWorkItemEdits.Updates.Single(update => !update.ValidateOnly);
         Assert.Equal(3, sent.Patch.Single(operation => operation.Path == "/rev").Value);
         Assert.Contains("Done: updated · ", console.LastScreen);
+    }
+
+    [Fact]
+    public async Task Merge_OfAPullRequestRetargetedAfterItWasShown_IsNotSent()
+    {
+        string id = await Save("pr", "merge", "42");
+        _factory.BeforeSession = session =>
+        {
+            if (session == 3)
+            {
+                _session.FakePullRequests.TargetRefName = "refs/heads/release";
+            }
+        };
+        var console = new ScriptedConsole(Post);
+
+        await Prompt(console, id);
+
+        Assert.Empty(_session.FakeUpdates.Updates);
+        Assert.Contains("pullRequestChanged", console.LastScreen);
+    }
+
+    [Fact]
+    public async Task Merge_ApprovedWithoutACommit_IsNotSentOnceOneArrives()
+    {
+        _session.FakePullRequests.SourceCommitId = null!;
+        string id = await Save("pr", "merge", "42");
+        _factory.BeforeSession = session =>
+        {
+            if (session == 3)
+            {
+                _session.FakePullRequests.SourceCommitId = "pushed-later";
+            }
+        };
+        var console = new ScriptedConsole(Post);
+
+        await Prompt(console, id);
+
+        Assert.Empty(_session.FakeUpdates.Updates);
+        Assert.Contains("pullRequestChanged", console.LastScreen);
+    }
+
+    [Fact]
+    public async Task Merge_KeepsTheStrategyTheWindowShowed()
+    {
+        _session.FakePullRequests.CompletionOptions = new GitPullRequestCompletionOptions { MergeStrategy = GitPullRequestMergeStrategy.Squash };
+        string id = await Save("pr", "merge", "42");
+        _factory.BeforeSession = session =>
+        {
+            if (session == 3)
+            {
+                _session.FakePullRequests.CompletionOptions = new GitPullRequestCompletionOptions { MergeStrategy = GitPullRequestMergeStrategy.Rebase };
+            }
+        };
+        var console = new ScriptedConsole(Post);
+
+        await Prompt(console, id);
+
+        Assert.Equal(GitPullRequestMergeStrategy.Squash, Assert.Single(_session.FakeUpdates.Updates).CompletionOptions.MergeStrategy);
+    }
+
+    [Fact]
+    public async Task StageApproval_OfAStageRunAgainAfterItWasShown_IsNotSent()
+    {
+        string id = await Save("pipeline", "stage", "approve", "9002", "--stage", "Deploy to test", "--project", Fabricated.Project);
+        _factory.BeforeSession = session =>
+        {
+            if (session == 3)
+            {
+                Guid again = Guid.NewGuid();
+                _session.FakePipelines.Timeline.Add(new AdoWrite.AzureDevOps.TimelineEntry(again, FakePipelineClient.CheckpointId, "Checkpoint.Approval", "Approval", null, "inProgress"));
+                _session.FakePipelines.Approvals[again] = new AdoWrite.AzureDevOps.StageApprovalInfo(again, "pending", [Fabricated.Author.DisplayName], null);
+            }
+        };
+        var console = new ScriptedConsole(Post);
+
+        await Prompt(console, id);
+
+        Assert.Empty(_session.FakePipelines.Decisions);
+        Assert.Contains("stageChanged", console.LastScreen);
+    }
+
+    [Fact]
+    public async Task RunCreate_StartsThePipelineTheWindowShowed_EvenIfItsNameMovedMeanwhile()
+    {
+        string id = await Save("pipeline", "run", "create", "Deploy Web", "--branch", "main", "--project", Fabricated.Project);
+        _factory.BeforeSession = session =>
+        {
+            if (session == 3)
+            {
+                _session.FakePipelines.Definitions[0] = new AdoWrite.AzureDevOps.PipelineRef(31, "Deploy Web (old)", @"\Deploy");
+                _session.FakePipelines.Definitions.Add(new AdoWrite.AzureDevOps.PipelineRef(88, "Deploy Web", @"\Deploy"));
+            }
+        };
+        var console = new ScriptedConsole(Post);
+
+        await Prompt(console, id);
+
+        Assert.Equal(31, Assert.Single(_session.FakePipelines.Started).PipelineId);
+    }
+
+    [Fact]
+    public async Task PullRequestUpdate_AddsTheReviewerTheWindowShowed()
+    {
+        _session.FakePeople.Matches["lead@example.com"] = [Fabricated.Author];
+        string id = await Save("pr", "update", "42", "--reviewer", "lead@example.com");
+        _factory.BeforeSession = session =>
+        {
+            if (session == 3)
+            {
+                _session.FakePeople.Matches["lead@example.com"] = [new Person(Guid.NewGuid(), Fabricated.Author.DisplayName)];
+            }
+        };
+        var console = new ScriptedConsole(Post);
+
+        await Prompt(console, id);
+
+        Assert.Equal([Fabricated.Author.Id], _session.FakeUpdates.AddedReviewers);
+    }
+
+    [Fact]
+    public async Task CommentEdit_OfACommentChangedAfterItWasShown_IsNotSent()
+    {
+        _session.FakePullRequests.Threads.Add(new GitPullRequestCommentThread
+        {
+            Id = 7,
+            Status = CommentThreadStatus.Active,
+            Comments = [Fabricated.CommentBy(1, "Retry once.")]
+        });
+        string id = await Save("pr", "comment", "update", "42", "--thread", "7", "--comment", "1", "--body", "Retry three times.");
+        _factory.BeforeSession = session =>
+        {
+            if (session == 3)
+            {
+                _session.FakePullRequests.Threads[0].Comments[0].Content = "Retry twice, edited elsewhere.";
+            }
+        };
+        var console = new ScriptedConsole(Post);
+
+        await Prompt(console, id);
+
+        Assert.Empty(_session.FakePullRequests.CommentUpdates);
+        Assert.Contains("commentChanged", console.LastScreen);
     }
 
     [Fact]
@@ -362,7 +559,7 @@ public sealed class ApprovalPromptTests : IDisposable
                 _session.FakeWorkItemEdits.Items[Fabricated.WorkItemId].Rev = 4;
             }
         };
-        var console = new ScriptedConsole(ConsoleKey.Enter);
+        var console = new ScriptedConsole(Post);
 
         await Prompt(console, id);
 
@@ -388,7 +585,7 @@ public sealed class ApprovalPromptTests : IDisposable
                 _session.FakeCreation.Active.Clear();
             }
         };
-        var console = new ScriptedConsole(ConsoleKey.Enter);
+        var console = new ScriptedConsole(Post);
 
         await Prompt(console, id);
 
@@ -416,7 +613,7 @@ public sealed class ApprovalPromptTests : IDisposable
             }
         };
 
-        await Prompt(new ScriptedConsole(ConsoleKey.Enter), id);
+        await Prompt(new ScriptedConsole(Post), id);
 
         Assert.Equal([expired], _session.FakeReviews.Requeued.Select(requeue => requeue.EvaluationId));
     }
@@ -424,7 +621,7 @@ public sealed class ApprovalPromptTests : IDisposable
     [Fact]
     public async Task LineComment_OnAPullRequestThatGotNewChangesBeforeThePost_IsNotPosted()
     {
-        string id = await Save("pr", "comment", "42", "--file", "/src/App.cs", "--line", "2", "--body", "Why twice?");
+        string id = await Save("pr", "comment", "create", "42", "--file", "/src/App.cs", "--line", "2", "--body", "Why twice?");
         _factory.BeforeSession = session =>
         {
             if (session == 3)
@@ -437,7 +634,7 @@ public sealed class ApprovalPromptTests : IDisposable
                 });
             }
         };
-        var console = new ScriptedConsole(ConsoleKey.Enter);
+        var console = new ScriptedConsole(Post);
 
         await Prompt(console, id);
 
@@ -448,7 +645,7 @@ public sealed class ApprovalPromptTests : IDisposable
     [Fact]
     public async Task MentionedPerson_IsPostedAsTheIdentityTheDryRunShowed()
     {
-        string id = await Save("work-item", "comment", "7", "--body", "Please look", "--mention", "reviewer@example.com");
+        string id = await Save("work-item", "comment", "create", "7", "--body", "Please look", "--mention", "reviewer@example.com");
         _factory.BeforeSession = session =>
         {
             if (session == 3)
@@ -457,7 +654,7 @@ public sealed class ApprovalPromptTests : IDisposable
             }
         };
 
-        await Prompt(new ScriptedConsole(ConsoleKey.Enter), id);
+        await Prompt(new ScriptedConsole(Post), id);
 
         string posted = Assert.Single(_session.FakeWorkItems.Added).Markdown;
         Assert.Contains(Fabricated.Reviewer.Id.ToString("D").ToUpperInvariant(), posted);
@@ -492,7 +689,7 @@ public sealed class ApprovalPromptTests : IDisposable
     [Fact]
     public async Task UnknownWrite_SaysSoAndPostsNothing()
     {
-        var console = new ScriptedConsole(ConsoleKey.Enter);
+        var console = new ScriptedConsole(Post);
 
         await Prompt(console, "20260101-000000-0123abcd");
 
@@ -540,8 +737,8 @@ public sealed class ApprovalPromptTests : IDisposable
     {
         Guid byId = Guid.Parse("00000000-0000-0000-0000-00000000c003");
         _session.FakePeople.ById[byId] = new Person(byId, "Third Person");
-        string id = await Save("work-item", "comment", "7", "--body", "Hi", "--mention", "reviewer@example.com", "--mention", byId.ToString());
-        var console = new ScriptedConsole(ConsoleKey.Escape);
+        string id = await Save("work-item", "comment", "create", "7", "--body", "Hi", "--mention", "reviewer@example.com", "--mention", byId.ToString());
+        var console = new ScriptedConsole(Cancel);
 
         await Prompt(console, id);
 
@@ -581,10 +778,10 @@ public sealed class ApprovalPromptTests : IDisposable
             description = string.Join('\n', Enumerable.Repeat("long", 200))
         });
 
-        IReadOnlyList<ScreenLine> lines = ApprovalScreen.Render(Request("pullRequestCreate", "--title=Add export"), PromptStage.Ready, preview);
+        IReadOnlyList<ScreenLine> lines = ApprovalScreen.Render(Request("pullRequestCreate", "--title=Add export"), PromptStage.Ready, preview, entry: CodeEntry.New(47));
 
-        Assert.Contains("Fabricated App/Fabricated.Repo  feature/export → main", lines[^2].Text);
-        Assert.Equal(ApprovalScreen.ReadyKeys, lines[^1].Text);
+        Assert.Contains("Fabricated App/Fabricated.Repo  feature/export → main", lines[^8].Text);
+        Assert.Equal(ApprovalScreen.PostKeys("47"), lines[^2].Text);
     }
 
     [Fact]
@@ -638,7 +835,7 @@ public sealed class ApprovalPromptTests : IDisposable
     [Fact]
     public async Task OpenCommand_RefusesAConsoleWithRedirectedInput()
     {
-        string id = await Save("pr", "comment", "42", "--body", "Q");
+        string id = await Save("pr", "comment", "create", "42", "--body", "Q");
         var output = new StringWriter();
 
         int exitCode = await Composition(output).CreateUmbrella("ado-write", [ApprovalModule.Create(_pending, new ScriptedConsole { IsInteractive = false }, _factory)])
@@ -649,6 +846,229 @@ public sealed class ApprovalPromptTests : IDisposable
         Assert.Empty(_session.FakePullRequests.CreatedThreads);
         Assert.NotNull(_pending.Claim(id));
     }
+
+    [Fact]
+    public async Task Resolve_ShowsTheThreadItClosesAndWhoClosesIt()
+    {
+        _session.FakePullRequests.Threads.Add(new GitPullRequestCommentThread
+        {
+            Id = 87,
+            Status = CommentThreadStatus.Active,
+            ThreadContext = new CommentThreadContext
+            {
+                FilePath = "/src/Upload.cs",
+                RightFileStart = new CommentPosition { Line = 40, Offset = 1 },
+                RightFileEnd = new CommentPosition { Line = 44, Offset = 1 }
+            },
+            Comments =
+            [
+                Fabricated.CommentBy(1, "Why don't we retry on HTTP 429?", Fabricated.Reviewer),
+                Fabricated.CommentBy(2, "Which status codes?", Fabricated.Author, parentId: 1),
+                Fabricated.CommentBy(3, "Only 429 and 503.", Fabricated.Reviewer, parentId: 1),
+                Fabricated.CommentBy(4, "Added a retry with backoff in 3f2a1c.\n\n<!-- ado-write:abc -->", Fabricated.Author, parentId: 1)
+            ]
+        });
+        string id = await Save("pr", "thread", "resolve", "42", "--thread", "87");
+        var console = new ScriptedConsole(Cancel);
+
+        await Prompt(console, id);
+
+        string read = console.Screens[1];
+        Assert.Contains($"Posted as: {Fabricated.Author.DisplayName}", read);
+        Assert.Contains($"  Pull request: {Fabricated.PullRequestTitle}\n  Thread status: active → fixed\n  Thread on: /src/Upload.cs lines 40–44\n"
+            + $"  {Fabricated.Reviewer.DisplayName}: Why don't we retry on HTTP 429?\n  … 2 more comments …\n  {Fabricated.Author.DisplayName}: Added a retry with backoff in 3f2a1c.", read);
+        Assert.Empty(_session.FakePullRequests.StatusUpdates);
+    }
+
+    [Fact]
+    public async Task Reply_ShowsTheThreadItAnswers()
+    {
+        AddThread(7, CommentThreadStatus.Active);
+        string id = await Save("pr", "comment", "create", "42", "--thread", "7", "--body", "Renamed.");
+        var console = new ScriptedConsole(Cancel);
+
+        await Prompt(console, id);
+
+        Assert.Contains($"  Pull request: {Fabricated.PullRequestTitle}\n  {Fabricated.Reviewer.DisplayName}: Please rename this.\n  \n  Renamed.", console.Screens[1]);
+    }
+
+    [Fact]
+    public async Task CommentEdit_ShowsWhatChangesLineByLineAndPostsIt()
+    {
+        _session.FakePullRequests.Threads.Add(new GitPullRequestCommentThread
+        {
+            Id = 7,
+            Status = CommentThreadStatus.Active,
+            Comments = [Fabricated.CommentBy(1, "## How to test\n1. Deploy to dev.\n2. Stop the network for 10 seconds.\n3. Check the log.\n\n<!-- ado-write:abc -->")]
+        });
+        string id = await Save("pr", "comment", "update", "42", "--thread", "7", "--comment", "1", "--body", "## How to test\n1. Deploy to dev.\n2. Stop the network for 30 seconds.\n3. Check the log.");
+        var console = new ScriptedConsole(Post);
+
+        await Prompt(console, id);
+
+        string read = console.Screens[1];
+        Assert.Contains("PR 42 · edit comment 1 in thread 7", read);
+        Assert.Contains("  Comment: 4 lines before, 4 after · 1 change\n  \n    ## How to test\n    1. Deploy to dev.\n  - 2. Stop the network for 10 seconds.\n  + 2. Stop the network for 30 seconds.\n    3. Check the log.\n", read);
+        Assert.Contains("· 1 change: 1 line removed, 1 added ·", read);
+        Assert.Equal(
+            [(7, 1, "## How to test\n1. Deploy to dev.\n2. Stop the network for 30 seconds.\n3. Check the log.\n\n<!-- ado-write:abc -->")],
+            _session.FakePullRequests.CommentUpdates);
+    }
+
+    [Fact]
+    public async Task Merge_ShowsTheStatusBranchesStrategyAndReviewsThenMerges()
+    {
+        _session.FakePullRequests.Reviewers.Add(new IdentityRefWithVote { Id = Fabricated.Reviewer.Id.ToString(), DisplayName = Fabricated.Reviewer.DisplayName, Vote = 10, IsRequired = true });
+        string id = await Save("pr", "merge", "42", "--merge-strategy", "squash", "--delete-source-branch");
+        var console = new ScriptedConsole(Post);
+
+        await Prompt(console, id);
+
+        string read = console.Screens[1];
+        Assert.Contains("PR 42 · merge", read);
+        Assert.Contains($"  Pull request: {Fabricated.PullRequestTitle}\n  Status: active → completed\n  Branches: feature/retry → main\n", read);
+        Assert.Contains("  Merge strategy: squash\n  Delete source branch: yes\n", read);
+        Assert.Contains($"  Reviews: {Fabricated.Reviewer.DisplayName} approve (required)", read);
+        Assert.Equal(PullRequestStatus.Completed, Assert.Single(_session.FakeUpdates.Updates).Status);
+        Assert.Contains("Done: merged · ", console.LastScreen);
+    }
+
+    [Fact]
+    public async Task StageApproval_ShowsTheRunStageApproversAndInstructionsThenApproves()
+    {
+        string id = await Save("pipeline", "stage", "approve", "9002", "--stage", "Deploy to test", "--body", "Dev is green.", "--project", Fabricated.Project);
+        var console = new ScriptedConsole(Post);
+
+        await Prompt(console, id);
+
+        string read = console.Screens[1];
+        Assert.Contains("Run 9002 · approve stage Deploy to test", read);
+        Assert.Contains($"  Pipeline: Deploy Web · project {Fabricated.Project} · run 9002\n  Branch: main\n  Stage: Deploy to test\n"
+            + $"  Approvers: {Fabricated.Author.DisplayName}\n  Instructions: Check the dev smoke tests first.\n  Approval: pending → approved\n  Comment: Dev is green.", read);
+        Assert.Single(_session.FakePipelines.Decisions);
+        Assert.Contains("Done: approved · ", console.LastScreen);
+    }
+
+    [Fact]
+    public async Task CommentResolved_IsPostedAndResolvedWithOneEnter()
+    {
+        _session.FakePullRequests.KeepsCreated = true;
+        string id = await Save("pr", "comment", "create", "42", "--body", "How to test: run the uploader against a throttled endpoint.", "--resolved");
+        var console = new ScriptedConsole(Post);
+
+        await Prompt(console, id);
+
+        string read = console.Screens[1];
+        Assert.Contains("PR 42 · comment, resolved", read);
+        Assert.Contains("  Thread status: fixed (posted already resolved)", read);
+        Assert.Contains("  How to test: run the uploader against a throttled endpoint.", read);
+        Assert.Single(_session.FakePullRequests.CreatedThreads);
+        Assert.Equal([(900, CommentThreadStatus.Fixed)], _session.FakePullRequests.StatusUpdates);
+        Assert.Contains("Done: created · ", console.LastScreen);
+    }
+
+    [Fact]
+    public async Task CommentResolved_PostedEarlierWithItsThreadStillOpen_OnlyResolvesTheThread()
+    {
+        _session.FakePullRequests.KeepsCreated = true;
+        _session.FakePullRequests.UpdateThreadFailure = new OperationCanceledException();
+        string first = await Save("pr", "comment", "create", "42", "--body", "How to test.", "--resolved", "--key", "how-to-test");
+        await Prompt(new ScriptedConsole(Post), first);
+        _session.FakePullRequests.UpdateThreadFailure = null;
+        string again = await Save("pr", "comment", "create", "42", "--body", "How to test.", "--resolved", "--key", "how-to-test");
+        var console = new ScriptedConsole(Post);
+
+        await Prompt(console, again);
+
+        Assert.Contains("  Thread status: active → fixed", console.Screens[1]);
+        Assert.DoesNotContain("Nothing would change", console.Screens[1]);
+        Assert.Single(_session.FakePullRequests.CreatedThreads);
+        Assert.Equal([(900, CommentThreadStatus.Fixed)], _session.FakePullRequests.StatusUpdates);
+        Assert.Contains("Done: changed · ", console.LastScreen);
+    }
+
+    [Fact]
+    public async Task CommentResolved_PostedEarlier_PostsNoTextWhenTheEarlierThreadIsGoneBeforeThePost()
+    {
+        _session.FakePullRequests.KeepsCreated = true;
+        _session.FakePullRequests.UpdateThreadFailure = new OperationCanceledException();
+        string first = await Save("pr", "comment", "create", "42", "--body", "How to test.", "--resolved", "--key", "note");
+        await Prompt(new ScriptedConsole(Post), first);
+        _session.FakePullRequests.UpdateThreadFailure = null;
+        string again = await Save("pr", "comment", "create", "42", "--body", "Different wording nobody was shown.", "--resolved", "--key", "note");
+        int sessions = 0;
+        _factory.BeforeSession = _ =>
+        {
+            // The preview and the check before posting both find the earlier comment; then it is deleted.
+            if (++sessions == 3)
+            {
+                _session.FakePullRequests.Threads.Clear();
+            }
+        };
+        var console = new ScriptedConsole(Post);
+
+        await Prompt(console, again);
+
+        Assert.Single(_session.FakePullRequests.CreatedThreads);
+        Assert.Empty(_session.FakePullRequests.StatusUpdates);
+        Assert.Contains("threadNotFound", console.LastScreen);
+    }
+
+    [Fact]
+    public async Task CommentResolved_WithAnAttachmentPostedEarlier_OnlyResolvesTheThread()
+    {
+        _session.FakePullRequests.KeepsCreated = true;
+        _session.FakePullRequests.UpdateThreadFailure = new OperationCanceledException();
+        Directory.CreateDirectory(_root);
+        string file = Path.Combine(_root, "steps.txt");
+        File.WriteAllText(file, "1. Run it.");
+        string first = await Save("pr", "comment", "create", "42", "--body", "How to test.", "--attach", file, "--resolved");
+        await Prompt(new ScriptedConsole(Post), first);
+        _session.FakePullRequests.UpdateThreadFailure = null;
+        string again = await Save("pr", "comment", "create", "42", "--body", "How to test.", "--attach", file, "--resolved");
+        var console = new ScriptedConsole(Post);
+
+        await Prompt(console, again);
+
+        Assert.Single(_session.FakePullRequests.CreatedThreads);
+        Assert.Equal([(900, CommentThreadStatus.Fixed)], _session.FakePullRequests.StatusUpdates);
+        Assert.Contains("Done: changed · ", console.LastScreen);
+    }
+
+    [Fact]
+    public async Task VoteAndRequeue_NameThePullRequestByTitle()
+    {
+        string vote = await Save("pr", "vote", "42", "--vote", "approve");
+        var voting = new ScriptedConsole(Cancel);
+        await Prompt(voting, vote);
+        _session.FakeReviews.Evaluations.AddRange(
+        [
+            FakePullRequestReviewClient.Build(Guid.Parse("00000000-0000-0000-0000-00000000e001"), PolicyEvaluationStatus.Approved, """{"isExpired":true,"buildId":501}""", "CI"),
+            FakePullRequestReviewClient.Build(Guid.Parse("00000000-0000-0000-0000-00000000e002"), PolicyEvaluationStatus.Approved, """{"isExpired":true,"buildId":502}""", "Lint")
+        ]);
+        string requeue = await Save("pr", "requeue", "42");
+        var requeueing = new ScriptedConsole(Cancel);
+        await Prompt(requeueing, requeue);
+
+        Assert.Contains($"  Pull request: {Fabricated.PullRequestTitle}\n  Vote: ", voting.Screens[1]);
+        Assert.Single(requeueing.Screens[1].Split('\n'), line => line == $"  Pull request: {Fabricated.PullRequestTitle}");
+        Assert.Contains($"Posted as: {Fabricated.Author.DisplayName}", requeueing.Screens[1]);
+    }
+
+    [Fact]
+    public async Task WorkItemComment_NamesTheWorkItemByTitle()
+    {
+        string id = await Save("work-item", "comment", "create", "7", "--body", "Seen it.");
+        var console = new ScriptedConsole(Cancel);
+
+        await Prompt(console, id);
+
+        Assert.Contains($"  Work item: {Fabricated.WorkItemTitle}\n  \n  Seen it.", console.Screens[1]);
+    }
+
+    private static ConsoleKey[] Post => ApprovalKeys.Post;
+
+    private static ConsoleKey[] Cancel => ApprovalKeys.Cancel;
 
     private static ApprovalRequest Request(string kind, params string[] arguments) =>
         new("20260101-000000-0123abcd", kind, arguments, Fabricated.Organization, DateTimeOffset.UnixEpoch);
@@ -666,7 +1086,7 @@ public sealed class ApprovalPromptTests : IDisposable
 
     /// <summary>The window without its pause before Enter counts, which <see cref="Enter_CountsOnlyAfterTheWriteWasShownForTwoSeconds"/> covers.</summary>
     private Task Prompt(ScriptedConsole console, string id) =>
-        new ApprovalPrompt(_pending, Runner(), console, enterDelaySeconds: 0).RunAsync(id, CancellationToken.None);
+        new ApprovalPrompt(_pending, Runner(), console, enterDelaySeconds: 0, codes: () => 47).RunAsync(id, CancellationToken.None);
 
     private ApprovalRunner Runner() => new(new FixedConfigurationStore(), _factory, _vault, new FakeTokenOwners(), TimeProvider.System);
 
@@ -675,7 +1095,7 @@ public sealed class ApprovalPromptTests : IDisposable
     {
         var window = new RecordingWindow();
         int exitCode = await Composition(new StringWriter())
-            .CreateUmbrella("ado-write", [PullRequestWriteModule.Create(_factory, WriteApproval.Required(_pending, window)), WorkItemWriteModule.Create(_factory, WriteApproval.Required(_pending, window))])
+            .CreateUmbrella("ado-write", [PullRequestWriteModule.Create(_factory, WriteApproval.Required(_pending, window)), WorkItemWriteModule.Create(_factory, WriteApproval.Required(_pending, window)), PipelineWriteModule.Create(_factory, WriteApproval.Required(_pending, window))])
             .InvokeAsync([.. args, "--compact"], CancellationToken.None);
         Assert.Equal(ExitCodes.Success, exitCode);
         return window.Id!;
@@ -688,70 +1108,4 @@ public sealed class ApprovalPromptTests : IDisposable
         credentialVault: _vault,
         toolKind: ToolKind.Write,
         tokenOwners: new FakeTokenOwners());
-
-    /// <summary>Opens nothing and leaves the write for the window under test to claim.</summary>
-    private sealed class RecordingWindow : IApprovalWindow
-    {
-        public string? Id { get; private set; }
-
-        public bool Open(string id, CancellationToken cancellationToken)
-        {
-            Id = id;
-            return true;
-        }
-    }
-
-    /// <summary>Returns its keys in order, then Escape. Records every screen and whether typed-ahead keys were dropped before each read.</summary>
-    private sealed class ScriptedConsole(params ConsoleKey[] keys) : IApprovalConsole
-    {
-        private int _next;
-        private bool _discardedSinceDraw;
-
-        public bool IsInteractive { get; init; } = true;
-
-        public Action<int>? BeforeKey { get; set; }
-
-        public List<string> Screens { get; } = [];
-
-        public List<(ConsoleKey Key, bool DiscardedAfterLastDraw)> Reads { get; } = [];
-
-        public string LastScreen => Screens.Count > 0 ? Screens[^1] : string.Empty;
-
-        public ConsoleKeyInfo ReadKey()
-        {
-            BeforeKey?.Invoke(_next);
-            ConsoleKey key = _next < keys.Length ? keys[_next] : ConsoleKey.Escape;
-            _next++;
-            Reads.Add((key, _discardedSinceDraw));
-            return new ConsoleKeyInfo('\0', key, false, false, false);
-        }
-
-        public IReadOnlyList<ConsoleKey> DiscardTypedKeys()
-        {
-            _discardedSinceDraw = true;
-            ConsoleKey[] typed = [.. _typed];
-            _typed.Clear();
-            return typed;
-        }
-
-        public List<(TimeSpan Duration, string Screen, int ReadsBefore)> Waits { get; } = [];
-
-        /// <summary>Keys the person types while the window waits, which the next discard drops and returns.</summary>
-        public List<ConsoleKey> TypedDuringWaits { get; init; } = [];
-
-        private readonly List<ConsoleKey> _typed = [];
-
-        public void Wait(TimeSpan duration)
-        {
-            Waits.Add((duration, LastScreen, Reads.Count));
-            _typed.AddRange(TypedDuringWaits);
-            TypedDuringWaits.Clear();
-        }
-
-        public void Draw(IReadOnlyList<ScreenLine> lines)
-        {
-            _discardedSinceDraw = false;
-            Screens.Add(string.Join('\n', lines.Select(line => line.Text)));
-        }
-    }
 }

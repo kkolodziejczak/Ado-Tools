@@ -33,6 +33,12 @@ public interface IPullRequestSource
         PullRequestDocument pullRequest,
         CancellationToken cancellationToken) => throw new NotSupportedException();
 
+    /// <summary>Whether a comment of the pull request, not deleted, mentions the person with this identity ID.</summary>
+    Task<bool> MentionsAsync(
+        PullRequestDocument pullRequest,
+        Guid person,
+        CancellationToken cancellationToken) => throw new NotSupportedException();
+
     /// <summary>One page of a project's pull requests, newest first, filtered by Azure DevOps on <paramref name="search"/>.</summary>
     Task<IReadOnlyList<PullRequestCandidate>> ListAsync(
         AdoProject project,

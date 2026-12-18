@@ -4,14 +4,16 @@
 [![NuGet](https://img.shields.io/nuget/vpre/ado-read?label=ado-read)](https://www.nuget.org/packages/ado-read)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 
-**Azure DevOps context for AI agents and the terminal.** Read pull requests, work items, pipelines, Wikis and sprints as stable JSON. Post comments, requeue builds and vote only if you install a write tool.
+**Azure DevOps context for AI agents and the terminal.** Read pull requests, work items, pipelines, Wikis and sprints as stable JSON. Comment, merge, start deployments and approve stages only if you install a write tool, and only after you approve each write.
 
 ```powershell
 ado-read pr list --reviewer me --vote none               # pull requests waiting for my review
 ado-read pr show 412                                     # one pull request with every review thread
 ado-read pipeline run list --pr 412 --project Payments   # why its build failed, with test results
 ado-read sprint show                                     # my team's current sprint and its work items
-ado-write pr reply 412 --thread 7 --body "Fixed in the latest push."
+ado-write pr comment create 412 --thread 7 --body "Fixed in the latest push."
+ado-read pr list --author me --ready                    # my pull requests that can be merged now
+ado-write pr merge 412 --merge-strategy squash          # merge one, after you approve it
 ```
 
 ## Why
@@ -26,7 +28,7 @@ ado-write pr reply 412 --thread 7 --body "Fixed in the latest push."
 
 - **The same JSON shape every time.** Every command returns one fixed envelope (`status`, `results`, `errors`) and a documented exit code. An agent reads fields; it never parses text or guesses whether the answer is complete.
 - **Nothing to learn.** No MCP server to run and no protocol to configure. Short commands such as `pr show 412` take an ID or the URL from the browser.
-- **You approve every write.** A write tool doesn't post on its own: each comment, vote or new pull request opens in a console window of its own and posts only when you press Enter. An administrator can turn this off for the machine with `setx /M ADO_WRITE_APPROVAL off` (Windows) or `off` in `/etc/ado-tools/approval` (Linux, macOS); see [Approving writes](docs/writing.md#approving-writes).
+- **You approve every write.** A write tool doesn't post on its own: each comment, vote or new pull request opens in a console window of its own and posts only when you type the code it shows and press Enter. An administrator can turn this off for the machine with `setx /M ADO_WRITE_APPROVAL off` (Windows) or `off` in `/etc/ado-tools/approval` (Linux, macOS); see [Approving writes](docs/writing.md#approving-writes).
 - **Your token stays in the vault.** It is stored in your operating system's credential vault and never accepted as an argument, read from a file, or written to output.
 - **You control what leaves Azure DevOps.** A privacy level (`minimal`, `standard`, `full`) decides whether text, comments and real names are returned. An agent can only make it stricter.
 
@@ -63,10 +65,11 @@ Install the umbrella tool for everything, or only the slice you need. Each packa
 | [`ado-read-sprint`](https://www.nuget.org/packages/ado-read-sprint) | Sprints and their work items | [![ado-read-sprint downloads](https://img.shields.io/nuget/dt/ado-read-sprint?label=)](https://www.nuget.org/packages/ado-read-sprint) |
 | [`ado-read-wiki`](https://www.nuget.org/packages/ado-read-wiki) | Wiki pages and full-text search | [![ado-read-wiki downloads](https://img.shields.io/nuget/dt/ado-read-wiki?label=)](https://www.nuget.org/packages/ado-read-wiki) |
 | [`ado-write`](https://www.nuget.org/packages/ado-write) | Every write feature below in one tool | [![ado-write downloads](https://img.shields.io/nuget/dt/ado-write?label=)](https://www.nuget.org/packages/ado-write) |
-| [`ado-write-pr`](https://www.nuget.org/packages/ado-write-pr) | Create pull requests, comment, reply, resolve threads, requeue builds, vote | [![ado-write-pr downloads](https://img.shields.io/nuget/dt/ado-write-pr?label=)](https://www.nuget.org/packages/ado-write-pr) |
-| [`ado-write-work-item`](https://www.nuget.org/packages/ado-write-work-item) | Comment on work items | [![ado-write-work-item downloads](https://img.shields.io/nuget/dt/ado-write-work-item?label=)](https://www.nuget.org/packages/ado-write-work-item) |
+| [`ado-write-pr`](https://www.nuget.org/packages/ado-write-pr) | Create, update, merge and abandon pull requests, comment and edit comments, resolve threads, requeue builds, vote | [![ado-write-pr downloads](https://img.shields.io/nuget/dt/ado-write-pr?label=)](https://www.nuget.org/packages/ado-write-pr) |
+| [`ado-write-work-item`](https://www.nuget.org/packages/ado-write-work-item) | Create and change work items, comment and edit comments | [![ado-write-work-item downloads](https://img.shields.io/nuget/dt/ado-write-work-item?label=)](https://www.nuget.org/packages/ado-write-work-item) |
+| [`ado-write-pipeline`](https://www.nuget.org/packages/ado-write-pipeline) | Start and cancel pipeline runs, approve or reject stages | [![ado-write-pipeline downloads](https://img.shields.io/nuget/dt/ado-write-pipeline?label=)](https://www.nuget.org/packages/ado-write-pipeline) |
 
-Commands follow one pattern, `<resource> <verb> [<id-or-url>]`, and accept an ID or a browser URL. Pick a default project when you log in, or later with `config set --project`, and you rarely need to name it. In a slice tool the resource moves into the name: `ado-read pr show 412` is `ado-read-pr show 412`.
+Commands follow one pattern, resource first, `<resource> [<child>] <verb> [<id-or-url>]` (`pr merge 412`, `pr comment update 412`), and accept an ID or a browser URL. Pick a default project when you log in, or later with `config set --project`, and you rarely need to name it. In a slice tool the resource moves into the name: `ado-read pr show 412` is `ado-read-pr show 412`.
 
 ## Documentation
 

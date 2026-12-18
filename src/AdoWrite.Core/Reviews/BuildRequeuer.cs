@@ -3,6 +3,7 @@ using AdoWrite.AzureDevOps;
 using AdoRead.Output;
 using AdoWrite.Comments;
 using Microsoft.TeamFoundation.Policy.WebApi;
+using Microsoft.TeamFoundation.SourceControl.WebApi;
 
 namespace AdoWrite.Reviews;
 
@@ -13,7 +14,7 @@ namespace AdoWrite.Reviews;
 /// read again right before its requeue, to catch a build started since the list was read. A failure
 /// stops the remaining requeues, and the report still lists what was already requeued.
 /// </summary>
-internal sealed class BuildRequeuer(IPullRequestCommentClient pullRequests, IPullRequestReviewClient reviews)
+internal sealed class BuildRequeuer(IPullRequestCommentClient pullRequests, IPullRequestReviewClient reviews, IPeopleDirectory people)
 {
     /// <summary>The policy type ID of "Build" (build validation) policies.</summary>
     public static readonly Guid BuildPolicyType = PolicyEvaluations.BuildPolicyType;
@@ -24,7 +25,9 @@ internal sealed class BuildRequeuer(IPullRequestCommentClient pullRequests, IPul
         bool dryRun,
         CancellationToken cancellationToken)
     {
-        (_, PullRequestLocation location) = await PullRequestLookup.FindActiveAsync(pullRequests, pullRequestId, cancellationToken);
+        (GitPullRequest pullRequest, PullRequestLocation location) = await PullRequestLookup.FindActiveAsync(pullRequests, pullRequestId, cancellationToken);
+        // Read before any requeue, so a failure here leaves every build as it was.
+        Person actingAs = await AzureDevOpsCall.RunAsync(() => people.GetSignedInUserAsync(cancellationToken), cancellationToken);
         IReadOnlyList<PolicyEvaluationRecord> evaluations = await AzureDevOpsCall.RunAsync(
             () => reviews.GetPolicyEvaluationsAsync(location, cancellationToken),
             cancellationToken);
@@ -67,7 +70,7 @@ internal sealed class BuildRequeuer(IPullRequestCommentClient pullRequests, IPul
             }
         }
 
-        return new RequeueReport(results, failure);
+        return new RequeueReport([.. results.Select(result => result with { PullRequestTitle = pullRequest.Title, ActingAs = actingAs.DisplayName })], failure);
     }
 
     private static string UncertainMessage(Guid evaluationId) =>

@@ -2,6 +2,16 @@ using System.Diagnostics;
 
 namespace AdoWrite.Approval;
 
+/// <summary>What an approval window takes by its ID: one pending write, or a submitted batch of them.</summary>
+public interface IWaitingApproval
+{
+    /// <summary>Whether a window has taken it.</summary>
+    bool IsClaimed(string id);
+
+    /// <summary>Takes it back because no window claimed it; false when a window claimed it first.</summary>
+    bool Withdraw(string id);
+}
+
 /// <summary>The window where the person approves one pending write.</summary>
 public interface IApprovalWindow
 {
@@ -24,7 +34,7 @@ public interface IApprovalWindow
 /// program started, and gives up when the command is cancelled. By default this system's terminals.
 /// </param>
 public sealed class ConsoleApprovalWindow(
-    PendingWrites pending,
+    IWaitingApproval pending,
     TimeSpan? claimTimeout = null,
     Func<string, CancellationToken, IReadOnlyList<Func<bool>>>? launchers = null) : IApprovalWindow
 {

@@ -1,0 +1,22 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <AssemblyName>AdoWrite.Pipelines.Cli</AssemblyName>
+    <RootNamespace>AdoWrite</RootNamespace>
+    <PackAsTool>true</PackAsTool>
+    <PackRelease>true</PackRelease>
+    <ToolCommandName>ado-write-pipeline</ToolCommandName>
+    <PackageId>ado-write-pipeline</PackageId>
+    <Description>Start Azure DevOps pipeline runs with parameters, cancel them, and approve or reject stage approvals on your behalf, for AI agents.</Description>
+    <PackageTags>$(PackageTags);pipelines;deploy;approvals;builds</PackageTags>
+    <PackageReadmeFile>README.md</PackageReadmeFile>
+    <PackageOutputPath>$(MSBuildThisFileDirectory)..\..\artifacts\packages</PackageOutputPath>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\AdoWrite.Core\AdoWrite.Core.csproj" />
+  </ItemGroup>
+  <ItemGroup>
+    <None Update="README.md" Pack="true" PackagePath="\" />
+    <None Include="..\..\THIRD-PARTY-NOTICES.md" Pack="true" PackagePath="\" Link="THIRD-PARTY-NOTICES.md" />
+  </ItemGroup>
+</Project>

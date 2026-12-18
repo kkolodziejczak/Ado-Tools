@@ -14,7 +14,7 @@ namespace AdoWrite.Approval;
 /// command that saved it withdraws it when no window claims it in time, and the window deletes it when
 /// it closes, so a write is shown in one window at most and never offered again.
 /// </summary>
-public sealed partial class PendingWrites(string directory, TimeProvider timeProvider)
+public sealed partial class PendingWrites(string directory, TimeProvider timeProvider) : IWaitingApproval
 {
     private const string RequestFile = "request.json";
     private const string AttachmentsFolder = "attachments";
@@ -244,6 +244,9 @@ public sealed partial class PendingWrites(string directory, TimeProvider timePro
         }
     }
 
+    /// <summary>A saved write as it was frozen, however long ago; null when it is gone or unreadable. A batch reads its writes so.</summary>
+    internal ApprovalRequest? Load(string id) => IsValidId(id) ? Read(id) : null;
+
     private ApprovalRequest? Read(string id)
     {
         try
@@ -304,7 +307,7 @@ public sealed partial class PendingWrites(string directory, TimeProvider timePro
     private static bool IsFrozenOption(string argument, string attachments) => argument switch
     {
         _ when !OptionPattern().IsMatch(argument) => false,
-        _ when argument.StartsWith("--dry-run", StringComparison.Ordinal) || argument.StartsWith("--body-file", StringComparison.Ordinal) => false,
+        _ when argument.StartsWith("--dry-run", StringComparison.Ordinal) || argument.StartsWith("--body-file", StringComparison.Ordinal) || argument.StartsWith("--batch", StringComparison.Ordinal) => false,
         _ when argument.StartsWith("--attach", StringComparison.Ordinal) =>
             argument.StartsWith("--attach=", StringComparison.Ordinal) && IsInside(argument["--attach=".Length..], attachments),
         _ => true
@@ -372,7 +375,7 @@ public sealed partial class PendingWrites(string directory, TimeProvider timePro
 
     private static IEnumerable<string> FreezeOption(Option option, string[] values, Func<string, string> storeAttachment) => option.Name switch
     {
-        "--body" or "--body-file" or "--dry-run" => [],
+        "--body" or "--body-file" or "--dry-run" or "--batch" => [],
         "--attach" => values.SelectMany(path => Pair("--attach", storeAttachment(Path.GetFullPath(path)))),
         // A blank path means the default configuration, which the window loads by itself.
         "--config" => values.Where(path => !string.IsNullOrWhiteSpace(path)).SelectMany(path => Pair("--config", Path.GetFullPath(path))),

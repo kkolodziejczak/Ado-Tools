@@ -7,7 +7,7 @@ using AdoRead.Sprints;
 namespace AdoRead.Commands.Shared;
 
 /// <summary>
-/// Project and team discovery. These sit at the top level of every tool because a caller who does
+/// Project, team and repository discovery. These sit at the top level of every tool because a caller who does
 /// not yet know the project or team starts here before any feature command needs one.
 /// </summary>
 public static class DiscoveryCommands
@@ -20,12 +20,15 @@ public static class DiscoveryCommands
         var context = new ReadCommandContext(services, names.Root);
         Command projects = CreateProjectsCommand(context, services);
         Command teams = CreateTeamsCommand(context, services);
+        Command repositories = CreateRepositoriesCommand(context, services);
         target.Subcommands.Add(new Command("project", "Projects in the organization.") { Subcommands = { projects } });
         target.Subcommands.Add(new Command("team", "Teams in a project.") { Subcommands = { teams } });
+        target.Subcommands.Add(new Command("repository", "Git repositories in the organization.") { Subcommands = { repositories } });
         return new Dictionary<Command, string>
         {
             [projects] = "projectSearch",
-            [teams] = "teamSearch"
+            [teams] = "teamSearch",
+            [repositories] = "repositorySearch"
         };
     }
 
@@ -57,6 +60,43 @@ public static class DiscoveryCommands
             cancellationToken));
         return command;
     }
+
+    private static Command CreateRepositoriesCommand(ReadCommandContext context, CommandServices services)
+    {
+        Option<string?> configOption = ReadCommandContext.CreateConfigOption();
+        var projectOption = new Option<string?>("--project") { Description = "Only repositories of this project. Omit to list every accessible project's." };
+        var privacyOptions = new PrivacyRequestOptions();
+        var command = new Command("list", "List the Git repositories you can read, with their project and default branch.");
+        command.Options.Add(configOption);
+        command.Options.Add(projectOption);
+        privacyOptions.AddTo(command);
+        command.SetAction(async (parseResult, cancellationToken) => await context.RunAsync(
+            "repositorySearch",
+            parseResult.GetValue(configOption),
+            parseResult.GetValue(services.CompactOption),
+            privacyOptions.Read(parseResult),
+            async (session, configuration, privacy, token) =>
+            {
+                string? project = string.IsNullOrWhiteSpace(parseResult.GetValue(projectOption)) ? null : parseResult.GetValue(projectOption)!.Trim();
+                return await ServiceRead.RunAsync<RepositoryDocument>(
+                    "repositorySearch",
+                    new RepositoryQuery(configuration.OrganizationUrl, project),
+                    privacy,
+                    "Code (Read)",
+                    async () =>
+                    {
+                        IReadOnlyList<RepositoryDocument> repositories = await session.Repositories.GetAllAsync(project, token);
+                        return (repositories, repositories.Count > 0 ? "success" : "notFound", []);
+                    },
+                    services);
+            },
+            cancellationToken));
+        return command;
+    }
+
+    private sealed record RepositoryQuery(
+        Uri OrganizationUrl,
+        [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)] string? Project);
 
     private static Command CreateTeamsCommand(ReadCommandContext context, CommandServices services)
     {

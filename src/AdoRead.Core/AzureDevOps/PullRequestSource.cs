@@ -217,6 +217,35 @@ public sealed class PullRequestSource(IPullRequestGitClient client, Uri organiza
         }
     }
 
+    /// <summary>Azure DevOps stores a mention in the comment text as <c>@&lt;identity ID&gt;</c>.</summary>
+    public async Task<bool> MentionsAsync(
+        PullRequestDocument pullRequest,
+        Guid person,
+        CancellationToken cancellationToken)
+    {
+        try
+        {
+            IReadOnlyList<GitPullRequestCommentThread> threads = await client.GetThreadsAsync(
+                pullRequest.Project.Id,
+                pullRequest.Repository.Id,
+                pullRequest.Id,
+                cancellationToken);
+            string mention = $"@<{person}>";
+            return threads
+                .Where(thread => thread.IsDeleted != true)
+                .SelectMany(thread => thread.Comments ?? [])
+                .Any(comment => comment.IsDeleted != true && comment.Content?.Contains(mention, StringComparison.OrdinalIgnoreCase) == true);
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            throw;
+        }
+        catch (Exception exception) when (AdoReadExceptionTranslator.IsServiceFailure(exception))
+        {
+            throw AdoReadExceptionTranslator.PullRequestFailure(exception);
+        }
+    }
+
     private static PullRequestPerson MapPerson(IdentityRef? identity) =>
         new(Guid.TryParse(identity?.Id, out Guid id) ? id : null, identity?.UniqueName, identity?.DisplayName);
 

@@ -6,7 +6,7 @@ param(
 
     [string]$ToolRoot,
 
-    [ValidateSet('ado-read', 'ado-read-pr', 'ado-read-work-item', 'ado-read-wiki', 'ado-read-sprint', 'ado-read-pipeline', 'ado-write', 'ado-write-pr', 'ado-write-work-item')]
+    [ValidateSet('ado-read', 'ado-read-pr', 'ado-read-work-item', 'ado-read-wiki', 'ado-read-sprint', 'ado-read-pipeline', 'ado-write', 'ado-write-pr', 'ado-write-work-item', 'ado-write-pipeline')]
     [string]$PackageId,
 
     [string]$PackageVersion = '1.0.0'

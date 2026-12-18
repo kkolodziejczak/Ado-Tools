@@ -61,7 +61,8 @@ public sealed record CreatedWorkItemDocument(
 /// <summary>
 /// The result of <c>work-item update</c>. <see cref="Outcome"/> is <c>updated</c>, <c>unchanged</c> or
 /// <c>preview</c>. <see cref="Revision"/> is the revision the change was checked against, or the new
-/// one after an update.
+/// one after an update. <see cref="Changes"/> lists each field, link or tag the update changes, with
+/// its value before and after; an item that already looks as asked has none.
 /// </summary>
 public sealed record UpdatedWorkItemDocument(
     string Outcome,
@@ -73,4 +74,10 @@ public sealed record UpdatedWorkItemDocument(
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Reason,
     int Revision,
     Uri Url,
-    string ActingAs);
+    string ActingAs)
+{
+    public IReadOnlyList<FieldChangeDocument> Changes { get; init; } = [];
+}
+
+/// <summary>One thing an update changes: <see cref="Field"/> is a label such as <c>State</c> or <c>Assigned to</c>, or a field's reference name; null means none.</summary>
+public sealed record FieldChangeDocument(string Field, string? Before, string? After);

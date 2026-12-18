@@ -1,4 +1,4 @@
-# Checks the nine tool packages that gh-release-signing signed, before they go to nuget.org:
+# Checks the ten tool packages that gh-release-signing signed, before they go to nuget.org:
 #
 #   - every package of the release is there, at that version, and nothing else;
 #   - every Ado-Tools assembly inside it (AdoRead.*.dll, AdoWrite.*.dll) has a valid Authenticode
@@ -25,7 +25,7 @@ Add-Type -AssemblyName System.Security.Cryptography.Pkcs
 
 $packageIds = @(
     'ado-read', 'ado-read-pr', 'ado-read-work-item', 'ado-read-wiki', 'ado-read-sprint',
-    'ado-read-pipeline', 'ado-write', 'ado-write-pr', 'ado-write-work-item'
+    'ado-read-pipeline', 'ado-write', 'ado-write-pr', 'ado-write-work-item', 'ado-write-pipeline'
 )
 $expectedNames = @($packageIds | ForEach-Object { "$_.$PackageVersion.nupkg" } | Sort-Object)
 $actualNames = @(Get-ChildItem -LiteralPath $PackageDirectory -Filter '*.nupkg' -File | ForEach-Object Name | Sort-Object)

@@ -29,20 +29,44 @@ public sealed class SystemApprovalConsole : IApprovalConsole
         Console.Clear();
         foreach (ScreenLine line in lines)
         {
-            if (line.Tone != ScreenTone.Normal)
+            foreach (ScreenSpan span in line.Spans)
             {
-                Console.ForegroundColor = line.Tone switch
-                {
-                    ScreenTone.Dim => ConsoleColor.DarkGray,
-                    ScreenTone.Warning => ConsoleColor.Yellow,
-                    ScreenTone.Posted => ConsoleColor.Green,
-                    _ => ConsoleColor.Red
-                };
+                Write(span.Text, span.Tone);
             }
 
-            Console.Write(line.Text);
-            Console.ResetColor();
+            // A removed or added line is a band across the window, so it reads as one block even when it wraps.
+            int width = Math.Max(Console.WindowWidth, 1);
+            if (line.Spans[^1].Tone is ScreenTone.Removed or ScreenTone.Added && line.Text.Length % width is > 0 and int used && used < width - 1)
+            {
+                // One column short of the edge, which would start a new row of its own.
+                Write(new string(' ', width - 1 - used), line.Spans[^1].Tone);
+            }
+
             Console.WriteLine();
         }
+    }
+
+    private static void Write(string text, ScreenTone tone)
+    {
+        if (tone is ScreenTone.Removed or ScreenTone.Added)
+        {
+            Console.BackgroundColor = tone == ScreenTone.Removed ? ConsoleColor.DarkRed : ConsoleColor.DarkGreen;
+        }
+
+        if (tone != ScreenTone.Normal)
+        {
+            Console.ForegroundColor = tone switch
+            {
+                ScreenTone.Dim => ConsoleColor.DarkGray,
+                ScreenTone.Warning => ConsoleColor.Yellow,
+                ScreenTone.Posted or ScreenTone.After => ConsoleColor.Green,
+                ScreenTone.Code => ConsoleColor.Cyan,
+                ScreenTone.Removed or ScreenTone.Added => ConsoleColor.White,
+                _ => ConsoleColor.Red
+            };
+        }
+
+        Console.Write(text);
+        Console.ResetColor();
     }
 }

@@ -18,7 +18,7 @@ Needs .NET 10.
 ado-read-pipeline auth login
 ```
 
-The first time you run `auth login`, it asks for your organization, saves your personal access token in your operating system's credential vault, asks you to pick a privacy level, and offers a default project and team. The token needs **Build (Read)**, **Test Management (Read)** and **Code (Read)**, plus **Project and Team (Read)** for `run list --pr`, `project list`, and `team list`.
+The first time you run `auth login`, it asks for your organization, saves your personal access token in your operating system's credential vault, asks you to pick a privacy level, and offers a default project and team. The token needs **Build (Read)**, **Test Management (Read)** and **Code (Read)**, plus **Project and Team (Read)** for `run list --pr`, `project list`, and `team list`, and **Environment (Read & manage)** for `environment list` and `show`.
 
 ### Privacy levels
 
@@ -36,10 +36,14 @@ Withheld fields come back as `null` or empty. `privacy show` shows what is allow
 
 | Command | Returns |
 | --- | --- |
+| `list [--project <name>] [--name <name>]` | The project's pipelines with their folders |
+| `run list --pipeline <name> [--branch <branch>] [--top <n>] [--project <name>]` | The newest runs of one pipeline, for example the deployment after a merge |
 | `run list --pr <id-or-url> [--project <name>] [--repository <name>] [--log-lines <1..500>]` | The latest run of every pipeline for the pull request's current commit, each one diagnosed |
 | `run show <id-or-url> [--project <name>] [--log-lines <1..500>] [--step <name>]` | One build, diagnosed, with the timing of every step and test run |
 | `test list --run <id-or-url> [--project <name>] [--outcome failed\|all] [--top <n>] [--test-run <id> [--skip <n>]]` | One build's test results (only failed ones by default) |
-| `project list`, `team list` | Projects and teams you can use as `--project` |
+| `environment list [--project <name>]`, `environment show <id-or-name> [--top <n>]` | The deployment environments, such as dev and test, with what was deployed to them, from which run, branch and commit |
+| `stage list --approver me [--project <name>]` | The stages of runs that wait for your approval, such as a deploy to test |
+| `project list`, `team list`, `repository list [--project <name>]` | Projects, teams and repositories you can use as `--project` and `--repository` |
 | `config`, `auth`, `privacy` | Settings, the stored token, and the content policy |
 
 ```powershell

@@ -18,6 +18,7 @@ public sealed class WorkItemCreateToolTests
     private readonly FixedConfigurationStore _configuration = new();
     private readonly MemoryCredentialVault _vault = new();
     private readonly StringWriter _output = new();
+    private readonly SteppedClock _clock = new();
     private readonly FakeWriteSessionFactory _factory;
 
     public WorkItemCreateToolTests()
@@ -183,6 +184,8 @@ public sealed class WorkItemCreateToolTests
     [InlineData("Task", "System.CreatedDate=2026-01-01", "fieldReadOnly")]
     [InlineData("Task", "Microsoft.VSTS.Common.Priority=high", "invalidFieldValue")]
     [InlineData("Task", "Microsoft.VSTS.Scheduling.RemainingWork=1,5", "invalidFieldValue")]
+    [InlineData("Task", "Microsoft.VSTS.Scheduling.RemainingWork=NaN", "invalidFieldValue")]
+    [InlineData("Task", "Microsoft.VSTS.Scheduling.RemainingWork=Infinity", "invalidFieldValue")]
     [InlineData("Defect", "Custom.Blocking=yes", "invalidFieldValue")]
     [InlineData("Task", "=1", "invalidField")]
     [InlineData("Task", "NoValue", "invalidField")]
@@ -282,6 +285,98 @@ public sealed class WorkItemCreateToolTests
     }
 
     [Fact]
+    public async Task Create_WaitsForACreateThatGotNoAnswerInsteadOfMakingASecondItem()
+    {
+        string[] create = ["work-item", "create", "--project", Fabricated.Project, "--type", "Task", "--title", $"Unanswered {Guid.NewGuid():N}"];
+        Edits.SaveFailure = new VssServiceResponseException(HttpStatusCode.ServiceUnavailable, "Down.", null);
+        Assert.Equal(ExitCodes.Error, await Run(create));
+        Edits.SaveFailure = null;
+        Edits.Creates.Clear();
+
+        _clock.Now += TimeSpan.FromMinutes(1);
+        int exitCode = await RunAgain(create);
+
+        Assert.Equal(ExitCodes.Error, exitCode);
+        JsonElement error = Envelope().GetProperty("errors")[0];
+        Assert.Equal("createUnanswered", error.GetProperty("code").GetString());
+        Assert.True(error.GetProperty("transient").GetBoolean());
+        Assert.Empty(Edits.Creates);
+
+        _clock.Now += TimeSpan.FromMinutes(1);
+        Assert.Equal(ExitCodes.Success, await RunAgain(create));
+        Assert.Equal("created", Result().GetProperty("outcome").GetString());
+        Assert.Single(Edits.Creates);
+    }
+
+    [Fact]
+    public async Task Create_DoesNotWaitForAnUnansweredCreateDatedInTheFuture()
+    {
+        string[] create = ["work-item", "create", "--project", Fabricated.Project, "--type", "Task", "--title", $"Clock {Guid.NewGuid():N}"];
+        Edits.SaveFailure = new VssServiceResponseException(HttpStatusCode.ServiceUnavailable, "Down.", null);
+        Assert.Equal(ExitCodes.Error, await Run(create));
+        Edits.SaveFailure = null;
+
+        _clock.Now -= TimeSpan.FromHours(3);
+
+        Assert.Equal(ExitCodes.Success, await RunAgain(create));
+        Assert.Equal("created", Result().GetProperty("outcome").GetString());
+    }
+
+    [Fact]
+    public async Task Create_WaitsOnlyForTheUnansweredItemNotForAnotherTitleWithTheSameKey()
+    {
+        string key = $"shared-{Guid.NewGuid():N}";
+        Edits.SaveFailure = new VssServiceResponseException(HttpStatusCode.ServiceUnavailable, "Down.", null);
+        Assert.Equal(ExitCodes.Error, await Run("work-item", "create", "--project", Fabricated.Project, "--type", "Task", "--title", "First", "--key", key));
+        Edits.SaveFailure = null;
+
+        int exitCode = await RunAgain("work-item", "create", "--project", Fabricated.Project, "--type", "Task", "--title", "Second", "--key", key);
+
+        Assert.Equal(ExitCodes.Success, exitCode);
+        Assert.Equal("created", Result().GetProperty("outcome").GetString());
+    }
+
+    [Fact]
+    public async Task Create_CreatesRightAfterAzureDevOpsRefusedTheItem()
+    {
+        string[] create = ["work-item", "create", "--project", Fabricated.Project, "--type", "Task", "--title", $"Refused {Guid.NewGuid():N}"];
+        Edits.SaveFailure = new VssServiceResponseException(HttpStatusCode.BadRequest, "TF401320: Rule Error for field Severity.", null);
+        Assert.Equal(ExitCodes.Error, await Run(create));
+        Edits.SaveFailure = null;
+
+        Assert.Equal(ExitCodes.Success, await RunAgain(create));
+        Assert.Equal("created", Result().GetProperty("outcome").GetString());
+    }
+
+    [Fact]
+    public async Task Create_RefusesABodyFileLongerThanItReads()
+    {
+        string path = Path.Combine(Path.GetTempPath(), $"ado-write-body-{Guid.NewGuid():N}.md");
+        await File.WriteAllTextAsync(path, new string('x', CommentOptions.MaxBodyFileLength + 1));
+        try
+        {
+            int exitCode = await Run("work-item", "create", "--project", Fabricated.Project, "--type", "Task", "--title", "T", "--body-file", path);
+
+            Assert.Equal(ExitCodes.InvalidInputOrConfiguration, exitCode);
+            Assert.Equal("bodyFileTooLarge", Envelope().GetProperty("errors")[0].GetProperty("code").GetString());
+            Assert.Null(_factory.Pat);
+        }
+        finally
+        {
+            File.Delete(path);
+        }
+    }
+
+    [Fact]
+    public async Task BodyPipedIn_IsReadAsUtf8_WhateverTheConsoleCodePage()
+    {
+        using var piped = new MemoryStream(System.Text.Encoding.UTF8.GetBytes("Zażółć gęślą jaźń ✓"));
+        using TextReader reader = CommentOptions.PipedInput(piped);
+
+        Assert.Equal("Zażółć gęślą jaźń ✓", await CommentOptions.ReadBoundedAsync(reader, CancellationToken.None));
+    }
+
+    [Fact]
     public async Task Create_SaysWhenAzureDevOpsDroppedTheMarker()
     {
         Edits.KeepsBody = false;
@@ -376,11 +471,17 @@ public sealed class WorkItemCreateToolTests
     private static object? Value(JsonPatchDocument patch, string path) =>
         patch.FirstOrDefault(operation => operation.Path == path)?.Value;
 
+    private Task<int> RunAgain(params string[] args)
+    {
+        _output.GetStringBuilder().Clear();
+        return Run(args);
+    }
+
     private Task<int> Run(params string[] args) =>
         new ToolComposition(
                 _configuration,
                 new JsonOutput(_output),
-                TimeProvider.System,
+                _clock,
                 credentialVault: _vault,
                 toolKind: ToolKind.Write)
             .CreateUmbrella("ado-write", [PullRequestWriteModule.Create(_factory, WriteApproval.Granted), WorkItemWriteModule.Create(_factory, WriteApproval.Granted)])
@@ -389,4 +490,11 @@ public sealed class WorkItemCreateToolTests
     private JsonElement Envelope() => JsonDocument.Parse(_output.ToString()).RootElement;
 
     private JsonElement Result() => Envelope().GetProperty("results")[0];
+
+    private sealed class SteppedClock : TimeProvider
+    {
+        public DateTimeOffset Now { get; set; } = DateTimeOffset.UtcNow;
+
+        public override DateTimeOffset GetUtcNow() => Now;
+    }
 }

@@ -5,11 +5,11 @@ param(
     [string]$PackagePath,
 
     [Parameter(Mandatory)]
-    [ValidateSet('ado-read', 'ado-read-pr', 'ado-read-work-item', 'ado-read-wiki', 'ado-read-sprint', 'ado-read-pipeline', 'ado-write', 'ado-write-pr', 'ado-write-work-item')]
+    [ValidateSet('ado-read', 'ado-read-pr', 'ado-read-work-item', 'ado-read-wiki', 'ado-read-sprint', 'ado-read-pipeline', 'ado-write', 'ado-write-pr', 'ado-write-work-item', 'ado-write-pipeline')]
     [string]$PackageId,
 
     [Parameter(Mandatory)]
-    [ValidateSet('ado-read', 'ado-read-pr', 'ado-read-work-item', 'ado-read-wiki', 'ado-read-sprint', 'ado-read-pipeline', 'ado-write', 'ado-write-pr', 'ado-write-work-item')]
+    [ValidateSet('ado-read', 'ado-read-pr', 'ado-read-work-item', 'ado-read-wiki', 'ado-read-sprint', 'ado-read-pipeline', 'ado-write', 'ado-write-pr', 'ado-write-work-item', 'ado-write-pipeline')]
     [string]$CommandName,
 
     [string]$PackageVersion = '1.0.0'
@@ -23,54 +23,61 @@ $ErrorActionPreference = 'Stop'
 $toolContracts = @{
     'ado-read' = @{
         Command = 'ado-read'
-        Commands = @('config', 'auth', 'privacy', 'project', 'team', 'pr', 'work-item', 'wiki', 'sprint', 'pipeline')
+        Commands = @('config', 'auth', 'privacy', 'project', 'team', 'repository', 'pr', 'work-item', 'wiki', 'sprint', 'pipeline')
         Foreign = $null
     }
     'ado-read-pr' = @{
         Command = 'ado-read-pr'
-        Commands = @('config', 'auth', 'privacy', 'project', 'team', 'show', 'list')
+        Commands = @('config', 'auth', 'privacy', 'project', 'team', 'repository', 'show', 'list')
         Foreign = @('wiki', 'list')
     }
     'ado-read-work-item' = @{
         Command = 'ado-read-work-item'
-        Commands = @('config', 'auth', 'privacy', 'project', 'team', 'show', 'list', 'type')
+        Commands = @('config', 'auth', 'privacy', 'project', 'team', 'repository', 'show', 'list', 'type')
         Foreign = @('wiki', 'list')
     }
     'ado-read-wiki' = @{
         Command = 'ado-read-wiki'
-        Commands = @('config', 'auth', 'privacy', 'project', 'team', 'list', 'page')
+        Commands = @('config', 'auth', 'privacy', 'project', 'team', 'repository', 'list', 'page')
         Foreign = @('pr', 'show', '1')
     }
     'ado-read-sprint' = @{
         Command = 'ado-read-sprint'
-        Commands = @('config', 'auth', 'privacy', 'project', 'team', 'list', 'show')
+        Commands = @('config', 'auth', 'privacy', 'project', 'team', 'repository', 'list', 'show')
         Foreign = @('wiki', 'list')
     }
     'ado-read-pipeline' = @{
         Command = 'ado-read-pipeline'
-        Commands = @('config', 'auth', 'privacy', 'project', 'team', 'run', 'test')
+        Commands = @('config', 'auth', 'privacy', 'project', 'team', 'repository', 'list', 'run', 'test', 'environment', 'stage')
         Foreign = @('wiki', 'list')
     }
     'ado-write' = @{
         Command = 'ado-write'
-        Commands = @('config', 'auth', 'pr', 'work-item', 'approval')
+        Commands = @('config', 'auth', 'pr', 'work-item', 'pipeline', 'approval', 'batch')
         Foreign = @('privacy', 'show')
-        InvalidTarget = @('pr', 'comment', '0', '--body', 'Question', '--agent', 'Smoke Agent')
+        InvalidTarget = @('pr', 'comment', 'create', '0', '--body', 'Question', '--agent', 'Smoke Agent')
         InvalidTargetCode = 'invalidPullRequestId'
     }
     'ado-write-pr' = @{
         Command = 'ado-write-pr'
-        Commands = @('config', 'auth', 'create', 'comment', 'reply', 'resolve', 'unresolve', 'requeue', 'vote', 'approval')
-        Foreign = @('work-item', 'comment', '1')
-        InvalidTarget = @('reply', '42', '--body', 'Question', '--agent', 'Smoke Agent')
+        Commands = @('config', 'auth', 'create', 'update', 'merge', 'abandon', 'reactivate', 'comment', 'thread', 'requeue', 'vote', 'approval', 'batch')
+        Foreign = @('work-item', 'comment', 'create', '1')
+        InvalidTarget = @('comment', 'create', '42', '--thread', '0', '--body', 'Question', '--agent', 'Smoke Agent')
         InvalidTargetCode = 'threadRequired'
     }
     'ado-write-work-item' = @{
         Command = 'ado-write-work-item'
-        Commands = @('config', 'auth', 'create', 'update', 'comment', 'approval')
-        Foreign = @('reply', '1')
-        InvalidTarget = @('comment', '0', '--body', 'Question', '--agent', 'Smoke Agent')
+        Commands = @('config', 'auth', 'create', 'update', 'comment', 'approval', 'batch')
+        Foreign = @('thread', 'resolve', '1')
+        InvalidTarget = @('comment', 'create', '0', '--body', 'Question', '--agent', 'Smoke Agent')
         InvalidTargetCode = 'invalidWorkItemId'
+    }
+    'ado-write-pipeline' = @{
+        Command = 'ado-write-pipeline'
+        Commands = @('config', 'auth', 'run', 'stage', 'approval', 'batch')
+        Foreign = @('comment', 'create', '1')
+        InvalidTarget = @('run', 'cancel', '0')
+        InvalidTargetCode = 'invalidBuildId'
     }
 }
 

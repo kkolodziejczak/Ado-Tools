@@ -31,6 +31,10 @@ public interface IAdoSession : IAsyncDisposable
 
     IPipelineSource Pipelines => throw new NotSupportedException();
 
+    IRepositoryCatalog Repositories => throw new NotSupportedException();
+
+    IPipelineCatalog PipelineCatalog => throw new NotSupportedException();
+
     /// <summary>The identity ID of the token's owner, which <c>me</c> stands for.</summary>
     /// <exception cref="PullRequestSourceException">Azure DevOps could not be asked.</exception>
     Task<Guid> GetTokenOwnerIdAsync(CancellationToken cancellationToken) => throw new NotSupportedException();
@@ -75,6 +79,7 @@ internal sealed class AdoSession : IAdoSession
     private readonly TestManagementHttpClient _testManagementClient;
     private readonly TestResultsHttpClient _testResultsClient;
     private readonly PolicyHttpClient _policyClient;
+    private readonly PipelineRestClient _pipelineRestClient;
 
     public AdoSession(VssConnection connection, Uri organizationUrl, string pat)
     {
@@ -89,6 +94,7 @@ internal sealed class AdoSession : IAdoSession
         _testManagementClient = connection.GetClient<TestManagementHttpClient>();
         _testResultsClient = connection.GetClient<TestResultsHttpClient>();
         _policyClient = connection.GetClient<PolicyHttpClient>();
+        _pipelineRestClient = connection.GetClient<PipelineRestClient>();
         _wikiRestClient = new WikiRestClient(organizationUrl, pat);
         var sdkWorkItemClient = new SdkWorkItemTrackingClient(_workItemClient);
         Projects = new ProjectCatalog(new SdkProjectClient(_projectClient));
@@ -98,7 +104,13 @@ internal sealed class AdoSession : IAdoSession
         Teams = new SdkTeamClient(_teamClient);
         Wikis = new WikiSource(new SdkWikiClient(new WikiPageSdk(_wikiClient)), _wikiRestClient, _wikiRestClient, new WikiGitClient(_gitClient));
         Pipelines = new PipelineSource(new SdkPipelineClient(_buildClient, _testManagementClient, _testResultsClient));
+        Repositories = new SdkRepositoryCatalog(_gitClient);
+        PipelineCatalog = new SdkPipelineCatalog(_buildClient, _pipelineRestClient, organizationUrl);
     }
+
+    public IPipelineCatalog PipelineCatalog { get; }
+
+    public IRepositoryCatalog Repositories { get; }
 
     public IProjectCatalog Projects { get; }
 
@@ -146,6 +158,7 @@ internal sealed class AdoSession : IAdoSession
         _testManagementClient.Dispose();
         _testResultsClient.Dispose();
         _policyClient.Dispose();
+        _pipelineRestClient.Dispose();
         _wikiRestClient.Dispose();
         _connection.Dispose();
         return ValueTask.CompletedTask;

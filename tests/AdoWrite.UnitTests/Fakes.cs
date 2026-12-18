@@ -28,6 +28,8 @@ internal static class Fabricated
     public static readonly Guid ProjectId = Guid.Parse("00000000-0000-0000-0000-0000000000a1");
     public static readonly Guid RepositoryId = Guid.Parse("00000000-0000-0000-0000-0000000000b1");
     public const int PullRequestId = 42;
+    public const string PullRequestTitle = "Add retry to the uploader";
+    public const string WorkItemTitle = "Uploader drops files on HTTP 429";
     public const int WorkItemId = 7;
     public const string Project = "Fabricated App";
     public const string Repository = "Fabricated.Repo";
@@ -43,7 +45,7 @@ internal static class Fabricated
             Id = (short)id,
             ParentCommentId = parentId,
             Content = content,
-            Author = new IdentityRef { Id = (person ?? Author).Id.ToString() }
+            Author = new IdentityRef { Id = (person ?? Author).Id.ToString(), DisplayName = (person ?? Author).DisplayName }
         };
 }
 
@@ -63,7 +65,11 @@ internal sealed class FakePeopleDirectory : IPeopleDirectory
 
     public Task<Person?> GetAsync(Guid id, CancellationToken cancellationToken) => Task.FromResult(ById.GetValueOrDefault(id));
 
-    public Task<Person> GetSignedInUserAsync(CancellationToken cancellationToken) => Task.FromResult(SignedIn);
+    /// <summary>Fails the signed-in user lookup, as an expired token or a network error does.</summary>
+    public Exception? SignedInFailure { get; set; }
+
+    public Task<Person> GetSignedInUserAsync(CancellationToken cancellationToken) =>
+        SignedInFailure is null ? Task.FromResult(SignedIn) : Task.FromException<Person>(SignedInFailure);
 
     public Task<IReadOnlyList<Person>> FindAsync(string value, CancellationToken cancellationToken)
     {
@@ -81,6 +87,18 @@ internal sealed class FakePullRequestCommentClient : IPullRequestCommentClient
     public bool IsDraft { get; set; }
 
     public List<IdentityRefWithVote> Reviewers { get; } = [];
+
+    public string? Description { get; set; } = "Retries uploads once.";
+
+    public string TargetRefName { get; set; } = "refs/heads/main";
+
+    public PullRequestAsyncStatus MergeStatus { get; set; } = PullRequestAsyncStatus.Succeeded;
+
+    public string SourceCommitId { get; set; } = Fabricated.SourceCommit;
+
+    public GitPullRequestCompletionOptions? CompletionOptions { get; set; }
+
+    public IdentityRef? AutoCompleteSetBy { get; set; }
 
     public List<GitPullRequestCommentThread> Threads { get; } = [];
 
@@ -126,9 +144,17 @@ internal sealed class FakePullRequestCommentClient : IPullRequestCommentClient
         return Task.FromResult(new GitPullRequest
         {
             PullRequestId = pullRequestId,
+            Title = Fabricated.PullRequestTitle,
+            Description = Description,
             Status = Status,
             IsDraft = IsDraft,
             Reviewers = [.. Reviewers],
+            SourceRefName = "refs/heads/feature/retry",
+            TargetRefName = TargetRefName,
+            MergeStatus = MergeStatus,
+            LastMergeSourceCommit = new GitCommitRef { CommitId = SourceCommitId },
+            CompletionOptions = CompletionOptions,
+            AutoCompleteSetBy = AutoCompleteSetBy,
             Repository = new GitRepository
             {
                 Id = Fabricated.RepositoryId,
@@ -194,6 +220,7 @@ internal sealed class FakePullRequestCommentClient : IPullRequestCommentClient
         var created = new GitPullRequestCommentThread
         {
             Id = 900,
+            Status = thread.Status,
             Comments = thread.Comments.Select(comment => Fabricated.CommentBy(1, comment.Content)).ToList()
         };
         lock (Threads)
@@ -263,9 +290,22 @@ internal sealed class FakePullRequestCommentClient : IPullRequestCommentClient
         lock (Threads)
         {
             StatusUpdates.Add((threadId, status));
-            GitPullRequestCommentThread thread = Threads.Single(candidate => candidate.Id == threadId);
+            GitPullRequestCommentThread thread = Threads.SingleOrDefault(candidate => candidate.Id == threadId) ?? new GitPullRequestCommentThread { Id = threadId };
             thread.Status = status;
             return Task.FromResult(thread);
+        }
+    }
+
+    public List<(int ThreadId, int CommentId, string Content)> CommentUpdates { get; } = [];
+
+    public Task<Comment> UpdateCommentAsync(PullRequestLocation location, int threadId, int commentId, string content, CancellationToken cancellationToken)
+    {
+        lock (Threads)
+        {
+            CommentUpdates.Add((threadId, commentId, content));
+            Comment comment = Threads.Single(thread => thread.Id == threadId).Comments.Single(candidate => candidate.Id == commentId);
+            comment.Content = content;
+            return Task.FromResult(comment);
         }
     }
 }
@@ -294,7 +334,7 @@ internal sealed class FakeWorkItemCommentClient : IWorkItemCommentClient
     public Exception? AddCommentFailure { get; set; }
 
     public Task<WorkItemTarget> GetWorkItemAsync(int workItemId, CancellationToken cancellationToken) =>
-        Task.FromResult(new WorkItemTarget(Project, [.. Attached]));
+        Task.FromResult(new WorkItemTarget(Project, [.. Attached], Fabricated.WorkItemTitle));
 
     public Task<Uri> UploadAttachmentAsync(string project, string fileName, Stream content, CancellationToken cancellationToken)
     {
@@ -347,6 +387,19 @@ internal sealed class FakeWorkItemCommentClient : IWorkItemCommentClient
         }
 
         return Task.FromResult(created);
+    }
+
+    public List<(int WorkItemId, int CommentId, string Markdown)> CommentUpdates { get; } = [];
+
+    public Task<WorkItemComment> UpdateCommentAsync(string project, int workItemId, int commentId, string markdown, CancellationToken cancellationToken)
+    {
+        lock (Comments)
+        {
+            CommentUpdates.Add((workItemId, commentId, markdown));
+            int index = Comments.FindIndex(comment => comment.Id == commentId);
+            Comments[index] = Comments[index] with { Text = markdown };
+            return Task.FromResult(Comments[index]);
+        }
     }
 }
 
@@ -601,8 +654,54 @@ internal sealed class FakeWorkItemEditClient : IWorkItemEditClient
     }
 }
 
+/// <summary>Applies each update to the pull request <see cref="FakePullRequestCommentClient"/> returns, as Azure DevOps would.</summary>
+internal sealed class FakePullRequestUpdateClient(FakePullRequestCommentClient pullRequest) : IPullRequestUpdateClient
+{
+    public List<GitPullRequest> Updates { get; } = [];
+
+    public List<Guid> AddedReviewers { get; } = [];
+
+    /// <summary>Answers a completion while the pull request is still active, as Azure DevOps does when it queues the merge.</summary>
+    public bool QueuesCompletion { get; set; }
+
+    public Task<GitPullRequest> UpdateAsync(PullRequestLocation location, GitPullRequest update, CancellationToken cancellationToken)
+    {
+        Updates.Add(update);
+        if (update.Status != PullRequestStatus.NotSet && !(QueuesCompletion && update.Status == PullRequestStatus.Completed))
+        {
+            pullRequest.Status = update.Status;
+        }
+
+        pullRequest.Description = update.Description ?? pullRequest.Description;
+        pullRequest.TargetRefName = update.TargetRefName ?? pullRequest.TargetRefName;
+        pullRequest.IsDraft = update.IsDraft ?? pullRequest.IsDraft;
+        pullRequest.AutoCompleteSetBy = update.AutoCompleteSetBy ?? pullRequest.AutoCompleteSetBy;
+        pullRequest.CompletionOptions = update.CompletionOptions ?? pullRequest.CompletionOptions;
+        return pullRequest.GetPullRequestAsync(location.PullRequestId, cancellationToken);
+    }
+
+    public Task AddReviewerAsync(PullRequestLocation location, Guid reviewerId, CancellationToken cancellationToken)
+    {
+        AddedReviewers.Add(reviewerId);
+        return Task.CompletedTask;
+    }
+}
+
 internal sealed class FakeWriteSession : IAdoWriteSession
 {
+    public FakeWriteSession()
+    {
+        FakeUpdates = new FakePullRequestUpdateClient(FakePullRequests);
+    }
+
+    public FakePullRequestUpdateClient FakeUpdates { get; }
+
+    public FakePipelineClient FakePipelines { get; } = new();
+
+    public IPipelineWriteClient Pipelines => FakePipelines;
+
+    public IPullRequestUpdateClient PullRequestUpdates => FakeUpdates;
+
     public FakeWorkItemEditClient FakeWorkItemEdits { get; } = new();
 
     public IWorkItemEditClient WorkItemEdits => FakeWorkItemEdits;
@@ -676,12 +775,19 @@ internal sealed class FixedConfigurationStore : IConfigurationStore
 
     public string? DefaultProject { get; set; }
 
-    public Task<AdoReadConfiguration> LoadAsync(string? overridePath, CancellationToken cancellationToken) =>
-        Task.FromResult(AdoReadConfiguration.Create(
+    /// <summary>Runs after each load, for example to change the configuration between two reads.</summary>
+    public Action? AfterLoad { get; set; }
+
+    public Task<AdoReadConfiguration> LoadAsync(string? overridePath, CancellationToken cancellationToken)
+    {
+        Task<AdoReadConfiguration> loaded = Task.FromResult(AdoReadConfiguration.Create(
             Organization,
             AdoReadConfiguration.DefaultRequestTimeoutSeconds,
             AdoReadConfiguration.DefaultMaxParallelProjects,
             DefaultProject));
+        AfterLoad?.Invoke();
+        return loaded;
+    }
 
     public Task SaveAsync(string? overridePath, AdoReadConfiguration configuration, bool overwrite, CancellationToken cancellationToken) =>
         throw new NotSupportedException();
@@ -759,5 +865,79 @@ internal sealed class FakeApprovalWindow(PendingWrites pending) : IApprovalWindo
         }
 
         return true;
+    }
+}
+
+/// <summary>The keys that post a write whose code is 47, the code every test window shows, and the keys that cancel.</summary>
+internal static class ApprovalKeys
+{
+    public static readonly ConsoleKey[] Post = [ConsoleKey.D4, ConsoleKey.D7, ConsoleKey.Enter];
+
+    public static readonly ConsoleKey[] Cancel = [ConsoleKey.Escape, ConsoleKey.Enter];
+}
+
+/// <summary>Opens nothing and leaves the write for the window under test to claim.</summary>
+internal sealed class RecordingWindow : IApprovalWindow
+{
+    public string? Id { get; private set; }
+
+    public bool Open(string id, CancellationToken cancellationToken)
+    {
+        Id = id;
+        return true;
+    }
+}
+
+/// <summary>Returns its keys in order, then Esc and Enter, which cancel, again and again. Records every screen and whether typed-ahead keys were dropped before each read.</summary>
+internal sealed class ScriptedConsole(params ConsoleKey[] keys) : IApprovalConsole
+{
+    private int _next;
+    private bool _discardedSinceDraw;
+
+    public bool IsInteractive { get; init; } = true;
+
+    public Action<int>? BeforeKey { get; set; }
+
+    public List<string> Screens { get; } = [];
+
+    public List<(ConsoleKey Key, bool DiscardedAfterLastDraw)> Reads { get; } = [];
+
+    public string LastScreen => Screens.Count > 0 ? Screens[^1] : string.Empty;
+
+    public ConsoleKeyInfo ReadKey()
+    {
+        BeforeKey?.Invoke(_next);
+        ConsoleKey key = _next < keys.Length ? keys[_next] : (_next - keys.Length) % 2 == 0 ? ConsoleKey.Escape : ConsoleKey.Enter;
+        _next++;
+        Reads.Add((key, _discardedSinceDraw));
+        return new ConsoleKeyInfo('\0', key, false, false, false);
+    }
+
+    public IReadOnlyList<ConsoleKey> DiscardTypedKeys()
+    {
+        _discardedSinceDraw = true;
+        ConsoleKey[] typed = [.. _typed];
+        _typed.Clear();
+        return typed;
+    }
+
+    public List<(TimeSpan Duration, string Screen, int ReadsBefore)> Waits { get; } = [];
+
+    /// <summary>Keys the person types while the window waits, which the next discard drops and returns.</summary>
+    public List<ConsoleKey> TypedDuringWaits { get; init; } = [];
+
+    private readonly List<ConsoleKey> _typed = [];
+
+    public void Wait(TimeSpan duration)
+    {
+        Waits.Add((duration, LastScreen, Reads.Count));
+        _typed.AddRange(TypedDuringWaits);
+        TypedDuringWaits.Clear();
+    }
+
+    public void Draw(IReadOnlyList<ScreenLine> lines)
+    {
+        _discardedSinceDraw = false;
+        Screens.Add(string.Join('\n', lines.Select(line => line.Text)));
     }
 }

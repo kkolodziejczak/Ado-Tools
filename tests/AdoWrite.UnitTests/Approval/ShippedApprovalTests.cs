@@ -18,9 +18,9 @@ public sealed class ShippedApprovalCollection;
 public sealed class ShippedApprovalTests
 {
     [Theory]
-    [InlineData("pullRequestComment", "pr", "comment", "42", "--body", "Shipped")]
+    [InlineData("pullRequestComment", "pr", "comment", "create", "42", "--body", "Shipped")]
     [InlineData("pullRequestVote", "pr", "vote", "42", "--vote", "approve")]
-    [InlineData("workItemComment", "work-item", "comment", "7", "--body", "Shipped")]
+    [InlineData("workItemComment", "work-item", "comment", "create", "7", "--body", "Shipped")]
     public async Task ShippedWriteCommands_WaitForTheirWindow_UnlessThisMachinesRuleSaysOtherwise(string kind, params string[] args)
     {
         if (ApprovalRules.Parse(MachineApprovalSetting.Read()).For(kind) != WriteRule.Ask)

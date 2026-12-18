@@ -28,7 +28,7 @@ public sealed class PullRequestThreadToolTests
     [Fact]
     public async Task Resolve_MarksTheThreadResolvedWithoutPostingAComment()
     {
-        int exitCode = await Run("pr", "resolve", "42", "--thread", "7");
+        int exitCode = await Run("pr", "thread", "resolve", "42", "--thread", "7");
 
         Assert.Equal(ExitCodes.Success, exitCode);
         Assert.Equal([(7, CommentThreadStatus.Fixed)], _session.FakePullRequests.StatusUpdates);
@@ -53,7 +53,7 @@ public sealed class PullRequestThreadToolTests
     {
         AddThread(8, status);
 
-        int exitCode = await Run("pr", "resolve", "42", "--thread", "8");
+        int exitCode = await Run("pr", "thread", "resolve", "42", "--thread", "8");
 
         Assert.Equal(ExitCodes.Success, exitCode);
         Assert.Empty(_session.FakePullRequests.StatusUpdates);
@@ -63,7 +63,7 @@ public sealed class PullRequestThreadToolTests
     [Fact]
     public async Task Resolve_WithABodyRepliesInTheThreadThenResolvesIt()
     {
-        int exitCode = await Run("pr", "resolve", "42", "--thread", "7", "--body", "Fixed in the last push.");
+        int exitCode = await Run("pr", "thread", "resolve", "42", "--thread", "7", "--body", "Fixed in the last push.");
 
         Assert.Equal(ExitCodes.Success, exitCode);
         (int threadId, Comment comment) = Assert.Single(_session.FakePullRequests.CreatedComments);
@@ -71,15 +71,17 @@ public sealed class PullRequestThreadToolTests
         Assert.StartsWith("Fixed in the last push.", comment.Content, StringComparison.Ordinal);
         Assert.Equal([(7, CommentThreadStatus.Fixed)], _session.FakePullRequests.StatusUpdates);
         Assert.Equal("created", Result().GetProperty("comment").GetProperty("outcome").GetString());
+        Assert.Equal("Please rename this.", Result().GetProperty("thread").GetProperty("first").GetProperty("text").GetString());
+        Assert.False(Result().GetProperty("comment").TryGetProperty("thread", out _));
     }
 
     [Fact]
     public async Task Resolve_RunTwiceWithABodyPostsTheCommentOnce()
     {
-        await Run("pr", "resolve", "42", "--thread", "7", "--body", "Fixed in the last push.");
+        await Run("pr", "thread", "resolve", "42", "--thread", "7", "--body", "Fixed in the last push.");
         _output.GetStringBuilder().Clear();
 
-        int exitCode = await Run("pr", "resolve", "42", "--thread", "7", "--body", "Fixed in the last push.");
+        int exitCode = await Run("pr", "thread", "resolve", "42", "--thread", "7", "--body", "Fixed in the last push.");
 
         Assert.Equal(ExitCodes.Success, exitCode);
         Assert.Single(_session.FakePullRequests.CreatedComments);
@@ -93,7 +95,7 @@ public sealed class PullRequestThreadToolTests
     {
         _session.FakePullRequests.UpdateThreadFailure = new VssServiceResponseException(HttpStatusCode.Forbidden, "Forbidden.", null);
 
-        int exitCode = await Run("pr", "resolve", "42", "--thread", "7", "--body", "Fixed.");
+        int exitCode = await Run("pr", "thread", "resolve", "42", "--thread", "7", "--body", "Fixed.");
 
         Assert.Equal(ExitCodes.Partial, exitCode);
         JsonElement envelope = Envelope();
@@ -108,7 +110,7 @@ public sealed class PullRequestThreadToolTests
     {
         _session.FakePullRequests.CreateCommentFailure = new VssServiceResponseException(HttpStatusCode.Forbidden, "Forbidden.", null);
 
-        int exitCode = await Run("pr", "resolve", "42", "--thread", "7", "--body", "Fixed.");
+        int exitCode = await Run("pr", "thread", "resolve", "42", "--thread", "7", "--body", "Fixed.");
 
         Assert.Equal(ExitCodes.Error, exitCode);
         Assert.Empty(_session.FakePullRequests.StatusUpdates);
@@ -119,7 +121,7 @@ public sealed class PullRequestThreadToolTests
     {
         _session.FakePullRequests.AfterCreateComment = () => _session.FakePullRequests.ChangeStatusElsewhere(7, CommentThreadStatus.WontFix);
 
-        int exitCode = await Run("pr", "resolve", "42", "--thread", "7", "--body", "Fixed.");
+        int exitCode = await Run("pr", "thread", "resolve", "42", "--thread", "7", "--body", "Fixed.");
 
         Assert.Equal(ExitCodes.Success, exitCode);
         Assert.Empty(_session.FakePullRequests.StatusUpdates);
@@ -131,10 +133,10 @@ public sealed class PullRequestThreadToolTests
     public async Task Resolve_RefusesAKeyWhoseReplyIsInAnotherThread()
     {
         AddThread(8, CommentThreadStatus.Active);
-        await Run("pr", "reply", "42", "--thread", "8", "--body", "Answer.", "--key", "round-1");
+        await Run("pr", "comment", "create", "42", "--thread", "8", "--body", "Answer.", "--key", "round-1");
         _output.GetStringBuilder().Clear();
 
-        int exitCode = await Run("pr", "resolve", "42", "--thread", "7", "--body", "Fixed.", "--key", "round-1");
+        int exitCode = await Run("pr", "thread", "resolve", "42", "--thread", "7", "--body", "Fixed.", "--key", "round-1");
 
         Assert.Equal(ExitCodes.InvalidInputOrConfiguration, exitCode);
         Assert.Equal("keyUsedInOtherThread", Envelope().GetProperty("errors")[0].GetProperty("code").GetString());
@@ -146,7 +148,7 @@ public sealed class PullRequestThreadToolTests
     {
         _session.FakePullRequests.UpdateThreadFailure = new OperationCanceledException();
 
-        int exitCode = await Run("pr", "resolve", "42", "--thread", "7", "--body", "Fixed.");
+        int exitCode = await Run("pr", "thread", "resolve", "42", "--thread", "7", "--body", "Fixed.");
 
         Assert.Equal(ExitCodes.Partial, exitCode);
         Assert.Equal("uncertain", Result().GetProperty("outcome").GetString());
@@ -163,7 +165,7 @@ public sealed class PullRequestThreadToolTests
     {
         AddThread(8, status);
 
-        int exitCode = await Run("pr", verb, "42", "--thread", "8");
+        int exitCode = await Run("pr", "thread", verb, "42", "--thread", "8");
 
         Assert.Equal(ExitCodes.Success, exitCode);
         Assert.Equal(changes, _session.FakePullRequests.StatusUpdates.Count == 1);
@@ -174,7 +176,7 @@ public sealed class PullRequestThreadToolTests
     {
         AddThread(8, CommentThreadStatus.Fixed);
 
-        int exitCode = await Run("pr", "unresolve", "42", "--thread", "8");
+        int exitCode = await Run("pr", "thread", "unresolve", "42", "--thread", "8");
 
         Assert.Equal(ExitCodes.Success, exitCode);
         Assert.Equal([(8, CommentThreadStatus.Active)], _session.FakePullRequests.StatusUpdates);
@@ -186,7 +188,7 @@ public sealed class PullRequestThreadToolTests
     [Fact]
     public async Task Unresolve_LeavesAnActiveThreadAlone()
     {
-        int exitCode = await Run("pr", "unresolve", "42", "--thread", "7");
+        int exitCode = await Run("pr", "thread", "unresolve", "42", "--thread", "7");
 
         Assert.Equal(ExitCodes.Success, exitCode);
         Assert.Empty(_session.FakePullRequests.StatusUpdates);
@@ -196,7 +198,7 @@ public sealed class PullRequestThreadToolTests
     [Fact]
     public async Task Resolve_DryRunChangesNothing()
     {
-        int exitCode = await Run("pr", "resolve", "42", "--thread", "7", "--body", "Fixed.", "--dry-run");
+        int exitCode = await Run("pr", "thread", "resolve", "42", "--thread", "7", "--body", "Fixed.", "--dry-run");
 
         Assert.Equal(ExitCodes.Success, exitCode);
         Assert.Empty(_session.FakePullRequests.StatusUpdates);
@@ -209,7 +211,7 @@ public sealed class PullRequestThreadToolTests
     [Fact]
     public async Task Resolve_NeedsAThread()
     {
-        int exitCode = await Run("pr", "resolve", "42");
+        int exitCode = await Run("pr", "thread", "resolve", "42");
 
         Assert.Equal(ExitCodes.InvalidInputOrConfiguration, exitCode);
         Assert.Equal("threadRequired", Envelope().GetProperty("errors")[0].GetProperty("code").GetString());
@@ -218,7 +220,7 @@ public sealed class PullRequestThreadToolTests
     [Fact]
     public async Task Resolve_ReportsAThreadThePullRequestDoesNotHave()
     {
-        int exitCode = await Run("pr", "resolve", "42", "--thread", "99");
+        int exitCode = await Run("pr", "thread", "resolve", "42", "--thread", "99");
 
         Assert.Equal(ExitCodes.NotFound, exitCode);
         Assert.Equal("threadNotFound", Envelope().GetProperty("errors")[0].GetProperty("code").GetString());
@@ -228,11 +230,135 @@ public sealed class PullRequestThreadToolTests
     [Fact]
     public async Task Resolve_RefusesCommentOptionsWithoutABody()
     {
-        int exitCode = await Run("pr", "resolve", "42", "--thread", "7", "--mention", "someone@example.com");
+        int exitCode = await Run("pr", "thread", "resolve", "42", "--thread", "7", "--mention", "someone@example.com");
 
         Assert.Equal(ExitCodes.InvalidInputOrConfiguration, exitCode);
         Assert.Equal("bodyRequired", Envelope().GetProperty("errors")[0].GetProperty("code").GetString());
         Assert.Empty(_session.FakePullRequests.StatusUpdates);
+    }
+
+    [Fact]
+    public async Task Resolve_DescribesTheThreadByItsFirstAndLastCommentCutToAHundredCharacters()
+    {
+        string longAnswer = "Renamed it to UploadRetryPolicy and " + new string('x', 120);
+        _session.FakePullRequests.Threads.Add(new GitPullRequestCommentThread
+        {
+            Id = 9,
+            Status = CommentThreadStatus.Active,
+            Comments =
+            [
+                Fabricated.CommentBy(1, "Please rename\n\nthis   class.", Fabricated.Reviewer),
+                Fabricated.CommentBy(2, "Which name?", parentId: 1),
+                new Comment { Id = 3, Content = "Status changed", CommentType = CommentType.System },
+                new Comment { Id = 4, Content = "Removed", IsDeleted = true, Author = new IdentityRef { DisplayName = "Example Reviewer" } },
+                Fabricated.CommentBy(5, longAnswer, parentId: 1)
+            ]
+        });
+
+        int exitCode = await Run("pr", "thread", "resolve", "42", "--thread", "9", "--dry-run");
+
+        Assert.Equal(ExitCodes.Success, exitCode);
+        JsonElement thread = Result().GetProperty("thread");
+        Assert.Equal(3, thread.GetProperty("commentCount").GetInt32());
+        Assert.Equal(JsonValueKind.Null, thread.GetProperty("anchor").ValueKind);
+        Assert.Equal(Fabricated.Reviewer.DisplayName, thread.GetProperty("first").GetProperty("author").GetString());
+        Assert.Equal("Please rename this class.", thread.GetProperty("first").GetProperty("text").GetString());
+        Assert.Equal(longAnswer[..100] + "…", thread.GetProperty("last").GetProperty("text").GetString());
+        Assert.Equal(Fabricated.PullRequestTitle, Result().GetProperty("pullRequestTitle").GetString());
+        Assert.Equal(Fabricated.Author.DisplayName, Result().GetProperty("actingAs").GetString());
+    }
+
+    [Fact]
+    public async Task Resolve_ReportsAnErrorAndChangesNothingWhenItCannotTellWhoItActsAs()
+    {
+        _session.FakePeople.SignedInFailure = new VssServiceResponseException(HttpStatusCode.Unauthorized, "Expired.", null);
+
+        int exitCode = await Run("pr", "thread", "resolve", "42", "--thread", "7");
+
+        Assert.Equal(ExitCodes.Error, exitCode);
+        Assert.Equal("error", Envelope().GetProperty("status").GetString());
+        Assert.Empty(_session.FakePullRequests.StatusUpdates);
+    }
+
+    [Fact]
+    public async Task Reply_RunTwice_StillDescribesTheThread()
+    {
+        await Run("pr", "comment", "create", "42", "--thread", "7", "--body", "Renamed.");
+        _output.GetStringBuilder().Clear();
+
+        int exitCode = await Run("pr", "comment", "create", "42", "--thread", "7", "--body", "Renamed.");
+
+        Assert.Equal(ExitCodes.Success, exitCode);
+        Assert.Equal("duplicate", Result().GetProperty("outcome").GetString());
+        Assert.Equal("Please rename this.", Result().GetProperty("thread").GetProperty("first").GetProperty("text").GetString());
+    }
+
+    [Fact]
+    public async Task Resolve_AThreadWithOneComment_HasNoLastComment()
+    {
+        int exitCode = await Run("pr", "thread", "resolve", "42", "--thread", "7", "--dry-run");
+
+        Assert.Equal(ExitCodes.Success, exitCode);
+        Assert.Equal(1, Result().GetProperty("thread").GetProperty("commentCount").GetInt32());
+        Assert.Equal(JsonValueKind.Null, Result().GetProperty("thread").GetProperty("last").ValueKind);
+    }
+
+    [Fact]
+    public async Task CommentResolved_CreatesTheThreadThenResolvesIt()
+    {
+        int exitCode = await Run("pr", "comment", "create", "42", "--body", "How to test.", "--resolved");
+
+        Assert.Equal(ExitCodes.Success, exitCode);
+        Assert.Equal(CommentThreadStatus.Active, Assert.Single(_session.FakePullRequests.CreatedThreads).Status);
+        Assert.Equal([(900, CommentThreadStatus.Fixed)], _session.FakePullRequests.StatusUpdates);
+        Assert.Equal("created", Result().GetProperty("outcome").GetString());
+        Assert.Equal("fixed", Result().GetProperty("threadStatus").GetString());
+        Assert.Equal("active", Result().GetProperty("previousThreadStatus").GetString());
+    }
+
+    [Fact]
+    public async Task CommentResolved_DryRunPostsNothing()
+    {
+        int exitCode = await Run("pr", "comment", "create", "42", "--body", "How to test.", "--resolved", "--dry-run");
+
+        Assert.Equal(ExitCodes.Success, exitCode);
+        Assert.Empty(_session.FakePullRequests.CreatedThreads);
+        Assert.Empty(_session.FakePullRequests.StatusUpdates);
+        Assert.Equal("fixed", Result().GetProperty("threadStatus").GetString());
+        Assert.False(Result().TryGetProperty("previousThreadStatus", out _));
+    }
+
+    [Fact]
+    public async Task CommentResolved_IsPartialWhenTheThreadWasCreatedButNotResolved_AndARetryOnlyResolvesIt()
+    {
+        _session.FakePullRequests.UpdateThreadFailure = new VssServiceResponseException(HttpStatusCode.Forbidden, "Forbidden.", null);
+
+        int failed = await Run("pr", "comment", "create", "42", "--body", "How to test.", "--resolved");
+        string firstRun = _output.ToString();
+        _output.GetStringBuilder().Clear();
+        _session.FakePullRequests.UpdateThreadFailure = null;
+        int retried = await Run("pr", "comment", "create", "42", "--body", "How to test.", "--resolved");
+
+        Assert.Equal(ExitCodes.Partial, failed);
+        JsonElement partial = JsonDocument.Parse(firstRun).RootElement;
+        Assert.Equal("created", partial.GetProperty("results")[0].GetProperty("outcome").GetString());
+        Assert.Equal("active", partial.GetProperty("results")[0].GetProperty("threadStatus").GetString());
+        Assert.Equal("forbidden", partial.GetProperty("errors")[0].GetProperty("code").GetString());
+        Assert.Equal(ExitCodes.Success, retried);
+        Assert.Single(_session.FakePullRequests.CreatedThreads);
+        Assert.Equal([(900, CommentThreadStatus.Fixed)], _session.FakePullRequests.StatusUpdates);
+        Assert.Equal("duplicate", Result().GetProperty("outcome").GetString());
+        Assert.Equal("fixed", Result().GetProperty("threadStatus").GetString());
+    }
+
+    [Fact]
+    public async Task CommentWithoutResolved_LeavesTheThreadActive()
+    {
+        int exitCode = await Run("pr", "comment", "create", "42", "--body", "Question.");
+
+        Assert.Equal(ExitCodes.Success, exitCode);
+        Assert.Empty(_session.FakePullRequests.StatusUpdates);
+        Assert.False(Result().TryGetProperty("threadStatus", out _));
     }
 
     private void AddThread(int id, CommentThreadStatus status) =>

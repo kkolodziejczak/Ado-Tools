@@ -22,7 +22,7 @@ public static class PipelineModule
 
     public static CommandModule Definition { get; } = new(
         "pipeline",
-        "Explain why pull-request pipelines failed: failed steps, failed tests, messages and log tails.",
+        "List pipelines, their runs, deployment environments and the stages that wait for your approval, and explain why pipelines failed: failed steps, failed tests, messages and log tails.",
         Configure);
 
     public static IReadOnlyDictionary<Command, string> Configure(
@@ -33,13 +33,27 @@ public static class PipelineModule
         Command pullRequest = CreatePullRequestCommand(names, services);
         Command run = CreateRunCommand(names, services);
         Command tests = CreateTestsCommand(names, services);
-        target.Subcommands.Add(new Command("run", "Pipeline runs: the latest validation runs of a pull request, or one run.")
+        Command list = CreatePipelineListCommand(names, services);
+        target.Subcommands.Add(list);
+        target.Subcommands.Add(new Command("run", "Pipeline runs: the newest runs of a pipeline, the latest validation runs of a pull request, or one run.")
         {
             Subcommands = { pullRequest, run }
         });
         target.Subcommands.Add(new Command("test", "Test results of a pipeline run.") { Subcommands = { tests } });
+        Command environmentList = PipelineDeploymentCommands.CreateEnvironmentListCommand(names, services);
+        Command environmentShow = PipelineDeploymentCommands.CreateEnvironmentShowCommand(names, services);
+        Command stageList = PipelineDeploymentCommands.CreateStageListCommand(names, services);
+        target.Subcommands.Add(new Command("environment", "Deployment environments, such as dev and test, and what was deployed to them.")
+        {
+            Subcommands = { environmentList, environmentShow }
+        });
+        target.Subcommands.Add(new Command("stage", "Stages of pipeline runs that wait for your approval.") { Subcommands = { stageList } });
         return new Dictionary<Command, string>
         {
+            [environmentList] = PipelineDeploymentCommands.EnvironmentListKind,
+            [environmentShow] = PipelineDeploymentCommands.EnvironmentKind,
+            [stageList] = PipelineDeploymentCommands.StageListKind,
+            [list] = PipelineListKind,
             [pullRequest] = PipelineKinds.PullRequest,
             [run] = PipelineKinds.Run,
             [tests] = PipelineKinds.Tests
@@ -50,8 +64,20 @@ public static class PipelineModule
     {
         var reference = new Option<string>("--pr")
         {
-            Description = "Positive pull-request ID or Azure DevOps pull-request URL.",
-            Required = true
+            Description = "Positive pull-request ID or Azure DevOps pull-request URL: the latest validation run of each pipeline for it, with why it failed."
+        };
+        var pipeline = new Option<string?>("--pipeline")
+        {
+            Description = @"Instead of --pr: the newest runs of this pipeline, by name, folder and name such as \Deploy\Web, or ID."
+        };
+        var branch = new Option<string?>("--branch")
+        {
+            Description = "With --pipeline: only runs of this branch, for example main or refs/heads/main."
+        };
+        var top = new Option<int>("--top")
+        {
+            Description = $"With --pipeline: at most this many runs, 1 to {MaxRunTop}. Default {DefaultRunTop}.",
+            DefaultValueFactory = _ => DefaultRunTop
         };
         Option<string?> project = ReadCommandContext.CreateProjectOption();
         var repository = new Option<string?>("--repository")
@@ -63,14 +89,30 @@ public static class PipelineModule
         var privacyOptions = new PrivacyRequestOptions();
         var command = new Command(
             "list",
-            "Show the latest validation run of each pipeline for a pull request, with why it failed.");
+            "Show the latest validation run of each pipeline for a pull request (--pr), with why it failed, or the newest runs of one pipeline (--pipeline).");
         command.Options.Add(reference);
+        command.Options.Add(pipeline);
+        command.Options.Add(branch);
+        command.Options.Add(top);
         command.Options.Add(project);
         command.Options.Add(repository);
         command.Options.Add(logLines);
         command.Options.Add(config);
         privacyOptions.AddTo(command);
-        command.SetAction((parseResult, cancellationToken) => RunPullRequestAsync(
+        command.SetAction((parseResult, cancellationToken) => parseResult.GetResult(pipeline) is not null || parseResult.GetResult(reference) is null
+            ? RunPipelineRunsAsync(
+                services,
+                names,
+                parseResult.GetResult(reference) is null ? parseResult.GetValue(pipeline) : null,
+                parseResult.GetResult(reference) is not null,
+                parseResult.GetValue(branch),
+                parseResult.GetValue(top),
+                parseResult.GetValue(project),
+                parseResult.GetValue(config),
+                parseResult.GetValue(services.CompactOption),
+                privacyOptions.Read(parseResult),
+                cancellationToken)
+            : RunPullRequestAsync(
             services,
             names,
             parseResult.GetValue(reference),
@@ -83,6 +125,137 @@ public static class PipelineModule
             cancellationToken));
         return command;
     }
+
+    public const string PipelineListKind = "pipelineList";
+    public const string PipelineRunListKind = "pipelineRunList";
+    private const int DefaultRunTop = 20;
+    private const int MaxRunTop = 200;
+
+    private static Command CreatePipelineListCommand(ToolCommandNames names, CommandServices services)
+    {
+        var context = new ReadCommandContext(services, names.Root);
+        Option<string?> project = ReadCommandContext.CreateProjectOption();
+        var name = new Option<string?>("--name") { Description = "Only pipelines with this name, in any folder." };
+        Option<string?> config = ReadCommandContext.CreateConfigOption();
+        var privacyOptions = new PrivacyRequestOptions();
+        var command = new Command("list", "List the pipelines of a project with their folders, to find the one to run or read.");
+        command.Options.Add(project);
+        command.Options.Add(name);
+        command.Options.Add(config);
+        privacyOptions.AddTo(command);
+        command.SetAction((parseResult, cancellationToken) => context.RunAsync(
+            PipelineListKind,
+            parseResult.GetValue(config),
+            parseResult.GetValue(services.CompactOption),
+            privacyOptions.Read(parseResult),
+            async (session, configuration, privacy, token) =>
+            {
+                string projectName = context.RequireProject(parseResult.GetValue(project), configuration);
+                string? only = string.IsNullOrWhiteSpace(parseResult.GetValue(name)) ? null : parseResult.GetValue(name)!.Trim();
+                return await ServiceRead.RunAsync<PipelineDocument>(
+                    PipelineListKind,
+                    new PipelineListQuery(configuration.OrganizationUrl, projectName, only),
+                    privacy,
+                    PipelineScopes,
+                    async () =>
+                    {
+                        // Azure DevOps reads the name as a pattern; --name means that name exactly.
+                        IReadOnlyList<PipelineDocument> pipelines = [.. (await session.PipelineCatalog.GetPipelinesAsync(projectName, only, token))
+                            .Where(pipeline => only is null || string.Equals(pipeline.Name, only, StringComparison.OrdinalIgnoreCase))];
+                        return (pipelines, pipelines.Count > 0 ? "success" : "notFound", []);
+                    },
+                    services);
+            },
+            cancellationToken));
+        return command;
+    }
+
+    private const string PipelineScopes = "Build (Read)";
+
+    /// <summary>
+    /// The newest runs of one pipeline, found by ID, name, or folder and name; a name two folders share is
+    /// refused. Azure DevOps reads the name as a pattern, so only a pipeline with exactly that name counts.
+    /// </summary>
+    private static async Task<int> RunPipelineRunsAsync(
+        CommandServices services,
+        ToolCommandNames names,
+        string? pipeline,
+        bool withPullRequest,
+        string? branch,
+        int top,
+        string? project,
+        string? configPath,
+        bool compact,
+        PrivacyRequest privacy,
+        CancellationToken cancellationToken)
+    {
+        var context = new ReadCommandContext(services, names.Root);
+        string? wanted = pipeline?.Trim().Trim('\\') is { Length: > 0 } named ? named : null;
+        (string Code, string Message)? invalid =
+            withPullRequest ? ("conflictingOptions", "Give --pr or --pipeline, not both.")
+            : wanted is null ? ("pipelineRequired", "Give --pr for a pull request's validation runs, or --pipeline for the runs of one pipeline.")
+            : top is < 1 or > MaxRunTop ? ("invalidTop", $"--top must be between 1 and {MaxRunTop}.")
+            : null;
+        if (invalid is { } error)
+        {
+            return await context.RejectAsync(PipelineRunListKind, error.Code, error.Message, compact, cancellationToken);
+        }
+
+        string? branchRef = string.IsNullOrWhiteSpace(branch) ? null
+            : branch.Trim().StartsWith("refs/", StringComparison.Ordinal) ? branch.Trim()
+            : $"refs/heads/{branch.Trim()}";
+        return await context.RunAsync(
+            PipelineRunListKind,
+            configPath,
+            compact,
+            privacy,
+            async (session, configuration, effective, token) =>
+            {
+                string projectName = context.RequireProject(project, configuration);
+                string name = wanted![(wanted!.LastIndexOf('\\') + 1)..];
+                var query = new PipelineRunListQuery(configuration.OrganizationUrl, projectName, wanted, branchRef, top);
+                return await ServiceRead.RunAsync<PipelineRunEntry>(
+                    PipelineRunListKind,
+                    query,
+                    effective,
+                    PipelineScopes,
+                    async () =>
+                    {
+                        bool byId = int.TryParse(wanted, out int id);
+                        IReadOnlyList<PipelineDocument> found = byId
+                            ? [new PipelineDocument(id, wanted, "\\", projectName, null)]
+                            : await session.PipelineCatalog.GetPipelinesAsync(projectName, name, token);
+                        PipelineDocument[] matches = byId ? [.. found]
+                            : wanted.Contains('\\', StringComparison.Ordinal)
+                                ? [.. found.Where(candidate => string.Equals($"{candidate.Folder.Trim('\\')}\\{candidate.Name}".Trim('\\'), wanted, StringComparison.OrdinalIgnoreCase))]
+                                : [.. found.Where(candidate => string.Equals(candidate.Name, name, StringComparison.OrdinalIgnoreCase))];
+                        if (matches.Length != 1)
+                        {
+                            SearchError problem = matches.Length == 0
+                                ? new SearchError("command", projectName, "pipelineNotFound", $"Project {projectName} has no pipeline '{pipeline}'. 'pipeline list' shows them.", false)
+                                : new SearchError("command", projectName, "pipelineAmbiguous", $"{matches.Length} pipelines are named '{pipeline}', in {string.Join(", ", matches.Select(match => match.Folder))}. Name one by folder and name, or by ID.", false);
+                            return ([], matches.Length == 0 ? "notFound" : "error", [problem]);
+                        }
+
+                        IReadOnlyList<PipelineRunEntry> runs = await session.PipelineCatalog.GetRunsAsync(projectName, matches[0].Id, branchRef, top, token);
+                        return (runs, "success", []);
+                    },
+                    services);
+            },
+            cancellationToken);
+    }
+
+    private sealed record PipelineListQuery(
+        Uri OrganizationUrl,
+        string Project,
+        [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)] string? Name);
+
+    private sealed record PipelineRunListQuery(
+        Uri OrganizationUrl,
+        string Project,
+        string Pipeline,
+        [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)] string? Branch,
+        int Top);
 
     private static Command CreateRunCommand(ToolCommandNames names, CommandServices services)
     {
