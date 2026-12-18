@@ -238,6 +238,24 @@ public sealed class WorkItemUpdateToolTests
     }
 
     [Fact]
+    public async Task Update_SendsATextFieldThatDiffersOnlyInCase_AndLeavesASameBooleanAlone()
+    {
+        Edits.Items[Fabricated.WorkItemId] = FakeWorkItemEditClient.Item(
+            Fabricated.WorkItemId,
+            ("System.TeamProject", Fabricated.Project),
+            ("System.WorkItemType", "Defect"),
+            ("System.Title", "Card declined"),
+            ("System.State", "New"),
+            ("Custom.Severity", "high"),
+            ("Custom.Blocking", "True"));
+
+        int exitCode = await Run("work-item", "update", "7", "--field", "Custom.Severity=High", "--field", "Custom.Blocking=true");
+
+        Assert.Equal(ExitCodes.Success, exitCode);
+        Assert.Equal(["/fields/Custom.Severity"], Edits.Updates.Single().Patch.Where(operation => operation.Path.StartsWith("/fields/Custom.", StringComparison.Ordinal)).Select(operation => operation.Path));
+    }
+
+    [Fact]
     public async Task Update_LeavesAnAreaAloneThatIsGivenWithoutItsProject()
     {
         Edits.Items[Fabricated.WorkItemId].Fields["System.AreaPath"] = $"{Fabricated.Project}\\Checkout";

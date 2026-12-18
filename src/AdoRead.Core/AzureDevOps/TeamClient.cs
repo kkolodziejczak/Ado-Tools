@@ -21,21 +21,30 @@ public interface ITeamClient
         throw new NotSupportedException("This team client lists no teams of the caller.");
 }
 
+/// <summary>
+/// Reads teams and members page by page: Azure DevOps returns at most a page of them per call, 100 by
+/// default, and a list cut there would silently leave out teams or the pull requests of members.
+/// </summary>
 public sealed class SdkTeamClient(TeamHttpClient client) : ITeamClient
 {
+    private const int PageSize = 100;
+
+    /// <summary>A safety stop for a service that never returns a short page: 100,000 teams or members.</summary>
+    private const int MaxPages = 1000;
+
     public async Task<IReadOnlyList<AdoTeam>> GetTeamsAsync(
         string project,
         bool mine,
         CancellationToken cancellationToken)
     {
-        List<WebApiTeam> teams = await client.GetTeamsAsync(
+        IReadOnlyList<WebApiTeam> teams = await AllPagesAsync(skip => client.GetTeamsAsync(
             project,
             mine,
-            top: null,
-            skip: null,
+            top: PageSize,
+            skip: skip,
             expandIdentity: null,
             userState: null,
-            cancellationToken);
+            cancellationToken));
         return teams
             .Select(team => new AdoTeam(team.Id, team.Name, team.Description))
             .OrderBy(team => team.Name, StringComparer.Ordinal)
@@ -44,19 +53,35 @@ public sealed class SdkTeamClient(TeamHttpClient client) : ITeamClient
 
     public async Task<IReadOnlyList<Guid>> GetMemberIdsAsync(string project, string team, CancellationToken cancellationToken)
     {
-        List<Microsoft.VisualStudio.Services.WebApi.TeamMember> members = await client.GetTeamMembersWithExtendedPropertiesAsync(
+        IReadOnlyList<Microsoft.VisualStudio.Services.WebApi.TeamMember> members = await AllPagesAsync(skip => client.GetTeamMembersWithExtendedPropertiesAsync(
             project,
             team,
-            top: null,
-            skip: null,
+            top: PageSize,
+            skip: skip,
             userState: null,
-            cancellationToken);
+            cancellationToken));
         return [.. members.Select(member => Guid.TryParse(member.Identity?.Id, out Guid id) ? id : Guid.Empty).Where(id => id != Guid.Empty)];
     }
 
     public async Task<IReadOnlyList<(string Project, string Team)>> GetMyTeamsAsync(CancellationToken cancellationToken)
     {
-        List<WebApiTeam> teams = await client.GetAllTeamsAsync(mine: true, top: null, skip: null, expandIdentity: null, userState: null, cancellationToken);
+        IReadOnlyList<WebApiTeam> teams = await AllPagesAsync(skip => client.GetAllTeamsAsync(mine: true, top: PageSize, skip: skip, expandIdentity: null, userState: null, cancellationToken));
         return [.. teams.Select(team => (team.ProjectName, team.Name)).Order()];
+    }
+
+    internal static async Task<IReadOnlyList<T>> AllPagesAsync<T>(Func<int, Task<List<T>>> page)
+    {
+        var all = new List<T>();
+        for (int pages = 0; pages < MaxPages; pages++)
+        {
+            List<T> next = await page(pages * PageSize);
+            all.AddRange(next);
+            if (next.Count < PageSize)
+            {
+                break;
+            }
+        }
+
+        return all;
     }
 }

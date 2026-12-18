@@ -36,6 +36,9 @@ public sealed class PipelineRestClient : VssHttpClientBase
     /// <summary>More environments than a project has, so one page holds them all.</summary>
     private const int MaxEnvironments = 1000;
 
+    /// <summary>More approvals than wait for one person, so one page holds them all; without it Azure DevOps returns 50.</summary>
+    private const int MaxApprovals = 1000;
+
     public PipelineRestClient(Uri baseUrl, VssCredentials credentials)
         : base(baseUrl, credentials)
     {
@@ -87,7 +90,7 @@ public sealed class PipelineRestClient : VssHttpClientBase
     /// <summary>The approvals of the project that still wait for <paramref name="person"/>.</summary>
     public async Task<IReadOnlyList<ApprovalRecord>> GetPendingApprovalsAsync(string project, Guid person, CancellationToken cancellationToken)
     {
-        JObject page = await GetAsync(project, $"pipelines/approvals?state=pending&userIds={person}&", cancellationToken);
+        JObject page = await GetAsync(project, $"pipelines/approvals?state=pending&userIds={person}&$top={MaxApprovals}&", cancellationToken);
         return [.. Values(page).Select(approval => new ApprovalRecord(
             Guid.TryParse(approval.Value<string>("id"), out Guid id) ? id : Guid.Empty,
             int.TryParse(approval["pipeline"]?["owner"]?.Value<string>("id"), NumberStyles.Integer, CultureInfo.InvariantCulture, out int runId) ? runId : 0,

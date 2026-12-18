@@ -39,7 +39,22 @@ public sealed class PipelineRestClientTests
         ApprovalRecord approval = Assert.Single(await client.GetPendingApprovalsAsync("Payments", me, CancellationToken.None));
 
         Assert.Equal(new ApprovalRecord(Guid.Parse("6f2c4b1e-0000-0000-0000-000000000001"), 9002, "20261217.1", 31, "Web", new DateTimeOffset(2026, 12, 17, 9, 0, 0, TimeSpan.Zero)), approval);
-        Assert.Equal($"https://dev.azure.com/fabricated/Payments/_apis/pipelines/approvals?state=pending&userIds={me}&api-version=7.1", transport.Sent.Single());
+        Assert.Equal($"https://dev.azure.com/fabricated/Payments/_apis/pipelines/approvals?state=pending&userIds={me}&$top=1000&api-version=7.1", transport.Sent.Single());
+    }
+
+    [Fact]
+    public async Task TeamPages_AreReadUntilAShortPage()
+    {
+        var skips = new List<int>();
+
+        IReadOnlyList<int> all = await SdkTeamClient.AllPagesAsync(skip =>
+        {
+            skips.Add(skip);
+            return Task.FromResult(Enumerable.Range(skip, skip < 200 ? 100 : 7).ToList());
+        });
+
+        Assert.Equal([0, 100, 200], skips);
+        Assert.Equal(207, all.Count);
     }
 
     [Fact]

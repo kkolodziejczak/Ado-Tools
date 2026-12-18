@@ -1,5 +1,6 @@
 using System.CommandLine;
 using System.Globalization;
+using System.Text;
 using AdoRead.Commands.Shared;
 using AdoWrite.Comments;
 
@@ -112,7 +113,14 @@ internal sealed class CommentOptions
     {
         if (path == "-")
         {
-            return await ReadBoundedAsync(Console.In, cancellationToken);
+            // Console.In decodes with the console's code page; text piped in is read as UTF-8, as a file is.
+            if (!Console.IsInputRedirected)
+            {
+                return await ReadBoundedAsync(Console.In, cancellationToken);
+            }
+
+            using TextReader piped = PipedInput(Console.OpenStandardInput());
+            return await ReadBoundedAsync(piped, cancellationToken);
         }
 
         try
@@ -126,7 +134,9 @@ internal sealed class CommentOptions
         }
     }
 
-    private static async Task<string> ReadBoundedAsync(TextReader reader, CancellationToken cancellationToken)
+    internal static TextReader PipedInput(Stream input) => new StreamReader(input, new UTF8Encoding(encoderShouldEmitUTF8Identifier: false));
+
+    internal static async Task<string> ReadBoundedAsync(TextReader reader, CancellationToken cancellationToken)
     {
         char[] buffer = new char[MaxBodyFileLength + 1];
         int length = 0;

@@ -159,7 +159,7 @@ Only when the user asks for it.
 2. Start it: `ado-write pipeline run create <pipeline> --branch main --parameter <name>=<value> --project <name>`. `--dry-run` lets Azure DevOps check the parameters; `pipelineRefused` carries its reason.
 3. Watch it: `ado-read pipeline run list --pipeline <pipeline> --branch main --project <name> --compact`, then `ado-read pipeline run show <run> --compact` for a failure.
 4. What waits for the user's approval: `ado-read pipeline stage list --approver me --project <name> --compact` (each has `runId` and `stage`). What is deployed where: `ado-read pipeline environment list --project <name> --compact`, one environment's history with `pipeline environment show <name>`.
-5. A stage that waits for approval, such as a deployment to test: `ado-write pipeline stage approve <run> --stage "<stage name>" --body "<why>" --project <name>` (`reject` to stop it). `stageNotFound` lists the run's stages; `noApprovalPending` means the stage waits for nothing.
+5. A stage that waits for approval, such as a deployment to test: `ado-write pipeline stage approve <run> --stage "<stage name>" --body "<why>" --project <name>` (`reject` to stop it). `stageNotFound` lists the run's stages, `stageAmbiguous` the identifiers to name one of two stages with one name by; `noApprovalPending` means the stage waits for nothing.
 
 ### Edit a comment you posted
 

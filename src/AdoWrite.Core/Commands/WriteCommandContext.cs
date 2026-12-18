@@ -303,6 +303,11 @@ internal sealed class WriteCommandContext(
 
             item = await batches.PublishAsync(batchId, request.Id, cancellationToken);
         }
+        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+        {
+            batches.Discard(batchId, request.Id);
+            throw new WriteException("approval", "batchSaveFailed", $"Not added. The write could not be saved in batch {batchId}: {exception.Message}", ExitCodes.Error);
+        }
         catch
         {
             // A write whose dry run didn't finish, or that came too late for the batch, is never part of it.

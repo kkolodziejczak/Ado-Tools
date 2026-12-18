@@ -266,6 +266,28 @@ public sealed class BatchTests : IDisposable
     }
 
     [Fact]
+    public async Task ABatchFileThatCantBeWritten_IsAnErrorEnvelope_ForAWriteAndForSubmit()
+    {
+        string batch = await CreateAsync();
+        Directory.CreateDirectory(Path.Combine(_root, "batches", batch, "order.json"));
+
+        (int added, JsonElement refused) = await Run("pr", "comment", "create", "42", "--body", "Note.", "--batch", batch);
+
+        Assert.Equal(ExitCodes.Error, added);
+        Assert.Equal("batchSaveFailed", refused.GetProperty("errors")[0].GetProperty("code").GetString());
+
+        string other = await CreateAsync();
+        await Run("pr", "comment", "create", "42", "--body", "Note.", "--batch", other);
+        Directory.CreateDirectory(Path.Combine(_root, "batches", other, "submitted"));
+
+        (int submitted, JsonElement failed) = await Run("batch", "submit", other);
+
+        Assert.Equal(ExitCodes.Error, submitted);
+        Assert.Equal("batchSaveFailed", failed.GetProperty("errors")[0].GetProperty("code").GetString());
+        Assert.Null(_window.Id);
+    }
+
+    [Fact]
     public async Task Submit_RefusesAnEmptyBatch()
     {
         string batch = await CreateAsync();

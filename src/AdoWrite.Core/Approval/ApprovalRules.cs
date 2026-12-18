@@ -101,12 +101,12 @@ public sealed class ApprovalRules
     /// (<paramref name="postsReply"/>) also posts in its thread, and a comment posted resolved
     /// (<paramref name="resolves"/>) also does <c>pr thread resolve</c>.
     /// </summary>
-    /// <param name="editsWorkItems">A pull-request update that links work items changes them too, so it also does <c>work-item update</c>.</param>
+    /// <param name="editsWorkItems">A pull request created or updated with work items links them, which changes them too, so it also does <c>work-item update</c>.</param>
     public static IReadOnlyList<string> KindsOf(string kind, bool postsReply, bool resolves, bool editsWorkItems = false) => kind switch
     {
         ThreadKinds.PullRequestResolve or ThreadKinds.PullRequestUnresolve when postsReply => [kind, CommentKinds.PullRequestReply],
         CommentKinds.PullRequestComment when resolves => [kind, ThreadKinds.PullRequestResolve],
-        PullRequestUpdateKinds.PullRequestUpdate when editsWorkItems => [kind, WorkItemKinds.WorkItemUpdate],
+        PullRequestUpdateKinds.PullRequestUpdate or CreateKinds.PullRequestCreate when editsWorkItems => [kind, WorkItemKinds.WorkItemUpdate],
         _ => [kind]
     };
 

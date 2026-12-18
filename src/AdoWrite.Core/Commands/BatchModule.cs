@@ -39,17 +39,8 @@ public static class BatchModule
         var command = new Command(
             "create",
             "Start a batch and return its ID. Add writes to it with --batch <id> on each write command, then run 'batch submit <id>'. It expires after a day.");
-        command.SetAction((parseResult, cancellationToken) => RunAsync(services, parseResult, CreateKind, new { }, () =>
-        {
-            try
-            {
-                return Task.FromResult<object>(batches.Create());
-            }
-            catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
-            {
-                throw new WriteException("approval", "batchSaveFailed", $"The batch could not be created: {exception.Message}", ExitCodes.Error);
-            }
-        }, cancellationToken));
+        command.SetAction((parseResult, cancellationToken) =>
+            RunAsync(services, parseResult, CreateKind, new { }, () => Task.FromResult<object>(batches.Create()), cancellationToken));
         return command;
     }
 
@@ -99,7 +90,10 @@ public static class BatchModule
 
     private static Argument<string> CreateIdArgument() => new("id") { Description = "The batchId 'batch create' returned." };
 
-    /// <summary>Writes the one result, or the error, as the JSON envelope every command returns.</summary>
+    /// <summary>
+    /// Writes the one result, or the error, as the JSON envelope every command returns. A batch file that
+    /// can't be read or written, such as one another process holds open, is an error like any other.
+    /// </summary>
     private static async Task<int> RunAsync(
         CommandServices services,
         ParseResult parseResult,
@@ -112,7 +106,16 @@ public static class BatchModule
         bool compact = parseResult.GetValue(services.CompactOption);
         try
         {
-            object result = await run();
+            object result;
+            try
+            {
+                result = await run();
+            }
+            catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+            {
+                throw new WriteException("approval", "batchSaveFailed", $"The batch's files could not be read or written: {exception.Message}", ExitCodes.Error);
+            }
+
             // Once a window holds the batch the agent must be told, even when it stopped the command meanwhile.
             await services.JsonOutput.WriteAsync(new SearchEnvelope<object>("1.0", kind, status, query, services.TimeProvider.GetUtcNow(), [result], []), compact, CancellationToken.None);
             return ExitCodes.Success;

@@ -70,18 +70,19 @@ internal sealed class WorkItemCreator(
         string bodyField = BodyFieldOf(type.Name, typeFields);
         Person author = await AzureDevOpsCall.RunAsync(() => people.GetSignedInUserAsync(cancellationToken), cancellationToken);
         string key = request.Key ?? KeyOf(request);
+        string identity = UnansweredIdentity(type.Name, request.Title, key);
 
         // Runs with one key take turns, so two identical runs started together can't both miss the other's item.
         using IDisposable createLock = await PostLock.AcquireAsync(organizationUrl, $"work-item-create:{key}", cancellationToken);
         if (await FindExistingAsync(request, type.Name, bodyField, key, cancellationToken) is { } existing)
         {
-            UnansweredCreate.Clear(organizationUrl, key);
+            UnansweredCreate.Clear(organizationUrl, identity);
             return Existing(existing, request, type.Name, bodyField, key, author);
         }
 
         if (!request.DryRun)
         {
-            RefuseWhileUnanswered(key);
+            RefuseWhileUnanswered(identity);
         }
 
         IReadOnlyList<FieldValue> fields = await ConvertFieldsAsync(request.Project, request.Type, request.Fields, typeFields, author, cancellationToken);
@@ -96,7 +97,7 @@ internal sealed class WorkItemCreator(
         bool dryRun = request.DryRun;
         WorkItem saved = dryRun
             ? await SaveAsync(() => client.CreateAsync(request.Project, type.Name, patch, validateOnly: true, cancellationToken), cancellationToken)
-            : await SaveAnsweredAsync(() => client.CreateAsync(request.Project, type.Name, patch, validateOnly: false, cancellationToken), key, cancellationToken);
+            : await SaveAnsweredAsync(() => client.CreateAsync(request.Project, type.Name, patch, validateOnly: false, cancellationToken), identity, cancellationToken);
         return new CreatedWorkItemDocument(
             dryRun ? WorkItemOutcomes.Preview : WorkItemOutcomes.Created,
             dryRun ? null : saved.Id,
@@ -196,10 +197,14 @@ internal sealed class WorkItemCreator(
             Notice: "A work item of yours with the same type, title and key already exists, so none was created. It was left as it is; "
                 + "pass a new --key to create another.");
 
-    /// <summary>The search found nothing, but a create with this key sent moments ago may still be saved.</summary>
-    private void RefuseWhileUnanswered(string key)
+    /// <summary>What the duplicate search matches on: an unanswered create of another title with the same key is another item.</summary>
+    private static string UnansweredIdentity(string type, string title, string key) =>
+        $"{type}\n{title}\n{key}".ToLowerInvariant();
+
+    /// <summary>The search found nothing, but a create of this item sent moments ago may still be saved.</summary>
+    private void RefuseWhileUnanswered(string identity)
     {
-        if (UnansweredCreate.SentAt(organizationUrl, key) is { } sentAt && clock.GetUtcNow() < sentAt + UnansweredCreate.SettleTime)
+        if (UnansweredCreate.SentAt(organizationUrl, identity) is { } sentAt && UnansweredCreate.MayStillBeSaving(sentAt, clock.GetUtcNow()))
         {
             string retryAt = (sentAt + UnansweredCreate.SettleTime).ToString("HH:mm:ss", CultureInfo.InvariantCulture);
             throw new WriteException(
@@ -426,18 +431,18 @@ internal sealed class WorkItemCreator(
     /// Saves the item, keeping the record of an unanswered create until Azure DevOps answers: a save or
     /// a refusal. A timeout, a transient failure or a crash leave it, so the next run waits for the item.
     /// </summary>
-    private async Task<WorkItem> SaveAnsweredAsync(Func<Task<WorkItem>> save, string key, CancellationToken cancellationToken)
+    private async Task<WorkItem> SaveAnsweredAsync(Func<Task<WorkItem>> save, string identity, CancellationToken cancellationToken)
     {
-        UnansweredCreate.Mark(organizationUrl, key, clock.GetUtcNow());
+        UnansweredCreate.Mark(organizationUrl, identity, clock.GetUtcNow());
         try
         {
             WorkItem saved = await SaveAsync(save, cancellationToken);
-            UnansweredCreate.Clear(organizationUrl, key);
+            UnansweredCreate.Clear(organizationUrl, identity);
             return saved;
         }
         catch (WriteException refused) when (!refused.Transient)
         {
-            UnansweredCreate.Clear(organizationUrl, key);
+            UnansweredCreate.Clear(organizationUrl, identity);
             throw;
         }
     }

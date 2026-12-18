@@ -151,7 +151,8 @@ public static class PullRequestWriteModule
                         await new PullRequestCreator(session.PullRequestCreation, session.People, configuration.OrganizationUrl).CreateAsync(request, requestToken)
                     ]),
                     request.DryRun,
-                    description);
+                    description,
+                    AlsoEditsWorkItems: workItems.Length > 0);
             },
             cancellationToken));
         return command;

@@ -3,6 +3,7 @@ using AdoRead.Commands;
 using AdoRead.Credentials;
 using AdoRead.Output;
 using AdoWrite.AzureDevOps;
+using AdoWrite.Comments;
 using AdoWrite.Commands;
 using Microsoft.TeamFoundation.Build.WebApi;
 
@@ -78,6 +79,35 @@ public sealed class PipelineToolTests
         Assert.Equal("preview", Result().GetProperty("outcome").GetString());
     }
 
+    [Fact]
+    public async Task RunCreate_DryRunOfARunStartedMinutesAgo_StillLetsAzureDevOpsCheckIt()
+    {
+        await Run("pipeline", "run", "create", "31", "--branch", "main", "--project", Fabricated.Project);
+        _output.GetStringBuilder().Clear();
+        Pipelines.RunFailure = new Microsoft.VisualStudio.Services.WebApi.VssServiceResponseException(System.Net.HttpStatusCode.BadRequest, "Unexpected parameter 'x'.", null);
+
+        int exitCode = await Run("pipeline", "run", "create", "31", "--branch", "main", "--dry-run", "--project", Fabricated.Project);
+
+        Assert.Single(Pipelines.Previews);
+        Assert.Equal(ExitCodes.Error, exitCode);
+        Assert.Equal("pipelineRefused", Envelope().GetProperty("errors")[0].GetProperty("code").GetString());
+    }
+
+    [Theory]
+    [InlineData("\\")]
+    [InlineData("Deploy*")]
+    [InlineData("Deploy")]
+    public async Task RunCreate_StartsOnlyThePipelineNamedExactly(string pipeline)
+    {
+        Pipelines.Definitions.RemoveAll(definition => definition.Id != 31);
+
+        int exitCode = await Run("pipeline", "run", "create", pipeline, "--branch", "main", "--project", Fabricated.Project);
+
+        Assert.Equal(ExitCodes.InvalidInputOrConfiguration, exitCode);
+        Assert.Equal("pipelineNotFound", Envelope().GetProperty("errors")[0].GetProperty("code").GetString());
+        Assert.Empty(Pipelines.Started);
+    }
+
     [Theory]
     [InlineData("pipelineNotFound", "Nope")]
     [InlineData("invalidParameter", "Deploy Web", "--parameter", "=dev")]
@@ -141,6 +171,62 @@ public sealed class PipelineToolTests
 
         Assert.Equal(ExitCodes.InvalidInputOrConfiguration, exitCode);
         Assert.Equal(code, Envelope().GetProperty("errors")[0].GetProperty("code").GetString());
+    }
+
+    [Fact]
+    public async Task Stage_NamedLikeTwoStages_IsRefusedAndNothingIsDecided()
+    {
+        Guid other = Guid.NewGuid();
+        Pipelines.Timeline.Add(new(other, null, "Stage", "Deploy to test", "deploy_test_eu", "pending"));
+
+        int exitCode = await Run("pipeline", "stage", "approve", $"{FakePipelineClient.RunId}", "--stage", "Deploy to test", "--project", Fabricated.Project);
+
+        Assert.Equal(ExitCodes.InvalidInputOrConfiguration, exitCode);
+        JsonElement error = Envelope().GetProperty("errors")[0];
+        Assert.Equal("stageAmbiguous", error.GetProperty("code").GetString());
+        Assert.Contains("deploy_test_eu", error.GetProperty("message").GetString(), StringComparison.Ordinal);
+        Assert.Empty(Pipelines.Decisions);
+    }
+
+    [Fact]
+    public async Task StageApprove_ThatFailsHalfway_SaysWhatWasDecided_AndTheApprovedRetryFinishesIt()
+    {
+        Guid second = AddSecondApproval();
+        Pipelines.FailingApprovals.Add(second);
+        var stageOperator = new AdoWrite.Pipelines.PipelineOperator(Pipelines, _session.FakePeople, Fabricated.Organization, TimeProvider.System);
+        Guid[] approved = [FakePipelineClient.ApprovalId, second];
+
+        WriteException failure = await Assert.ThrowsAsync<WriteException>(() =>
+            stageOperator.DecideAsync(Fabricated.Project, FakePipelineClient.RunId, "deploy_test", approve: true, comment: null, dryRun: false, CancellationToken.None, approved));
+        Pipelines.FailingApprovals.Clear();
+        var retried = await stageOperator.DecideAsync(Fabricated.Project, FakePipelineClient.RunId, "deploy_test", approve: true, comment: null, dryRun: false, CancellationToken.None, approved);
+
+        Assert.True(failure.Transient);
+        Assert.Contains($"{FakePipelineClient.ApprovalId} was approved", failure.Message, StringComparison.Ordinal);
+        Assert.Equal("approved", retried.Outcome);
+        Assert.Equal([FakePipelineClient.ApprovalId, second], Pipelines.Decisions.Select(decision => decision.ApprovalId));
+    }
+
+    [Fact]
+    public async Task StageApprove_FromTheWindow_RefusesAnApprovalThePersonNeverSaw()
+    {
+        Guid second = AddSecondApproval();
+        var stageOperator = new AdoWrite.Pipelines.PipelineOperator(Pipelines, _session.FakePeople, Fabricated.Organization, TimeProvider.System);
+
+        WriteException refused = await Assert.ThrowsAsync<WriteException>(() =>
+            stageOperator.DecideAsync(Fabricated.Project, FakePipelineClient.RunId, "deploy_test", approve: true, comment: null, dryRun: false, CancellationToken.None, [FakePipelineClient.ApprovalId]));
+
+        Assert.Equal("stageChanged", refused.Code);
+        Assert.Empty(Pipelines.Decisions);
+        Assert.NotEqual(Guid.Empty, second);
+    }
+
+    private Guid AddSecondApproval()
+    {
+        Guid second = Guid.NewGuid();
+        Pipelines.Timeline.Add(new(second, FakePipelineClient.CheckpointId, "Checkpoint.Approval", "Approval", null, "inProgress"));
+        Pipelines.Approvals[second] = new(second, "pending", [Fabricated.Author.DisplayName], null);
+        return second;
     }
 
     [Fact]

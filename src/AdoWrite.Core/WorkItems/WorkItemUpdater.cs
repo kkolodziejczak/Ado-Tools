@@ -280,7 +280,8 @@ internal sealed class WorkItemUpdater(IWorkItemEditClient client, IPeopleDirecto
 
     /// <summary>
     /// Whether the item's field already holds <paramref name="wanted"/>, compared by value: a person by account, a
-    /// date as the same instant, a number by value, anything else as text without regard to case (True, true).
+    /// date as the same instant, a number by value, a boolean or GUID without regard to case (True, true), and
+    /// any other text exactly: a change of case is a change the person asked for.
     /// </summary>
     private static bool SameValue(WorkItem item, string field, object wanted)
     {
@@ -297,7 +298,10 @@ internal sealed class WorkItemUpdater(IWorkItemEditClient client, IPeopleDirecto
                 && date.ToUniversalTime() == asked.ToUniversalTime(),
             int or long or double or float or decimal => decimal.TryParse(text, NumberStyles.Float, CultureInfo.InvariantCulture, out decimal number)
                 && Convert.ToDecimal(current, CultureInfo.InvariantCulture) == number,
-            _ => string.Equals(Convert.ToString(current, CultureInfo.InvariantCulture), text, StringComparison.OrdinalIgnoreCase)
+            _ => string.Equals(
+                Convert.ToString(current, CultureInfo.InvariantCulture),
+                text,
+                wanted is bool || Guid.TryParse(text, out _) ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal)
         };
     }
 

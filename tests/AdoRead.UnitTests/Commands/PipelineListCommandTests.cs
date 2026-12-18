@@ -46,8 +46,39 @@ public sealed class PipelineListCommandTests
         Assert.Equal("pipelineAmbiguous", root.GetProperty("errors")[0].GetProperty("code").GetString());
     }
 
+    [Fact]
+    public async Task PipelineList_AndRunList_NameTheScopesWhenTheTokenIsRefused()
+    {
+        var catalog = new FakeCatalog { Failure = new Microsoft.VisualStudio.Services.WebApi.VssServiceResponseException(System.Net.HttpStatusCode.Unauthorized, "No.", null) };
+
+        (int listed, JsonElement list) = await RunAsync(catalog, "pipeline", "list", "--project", "Payments");
+        (int ran, JsonElement runs) = await RunAsync(catalog, "pipeline", "run", "list", "--pipeline", "CI", "--project", "Payments");
+
+        Assert.Equal((ExitCodes.Error, ExitCodes.Error), (listed, ran));
+        foreach (JsonElement root in new[] { list, runs })
+        {
+            JsonElement error = root.GetProperty("errors")[0];
+            Assert.Equal("unauthorized", error.GetProperty("code").GetString());
+            Assert.Contains("Build (Read)", error.GetProperty("message").GetString(), StringComparison.Ordinal);
+        }
+    }
+
+    [Fact]
+    public async Task PipelineList_AndRunList_TakeOnlyThePipelineNamedExactly()
+    {
+        var catalog = new FakeCatalog();
+
+        (int listed, _) = await RunAsync(catalog, "pipeline", "list", "--name", "C*", "--project", "Payments");
+        (int ran, JsonElement runs) = await RunAsync(catalog, "pipeline", "run", "list", "--pipeline", "C*", "--project", "Payments");
+
+        Assert.Equal((ExitCodes.NotFound, ExitCodes.NotFound), (listed, ran));
+        Assert.Equal("pipelineNotFound", runs.GetProperty("errors")[0].GetProperty("code").GetString());
+        Assert.Empty(catalog.RunQueries);
+    }
+
     [Theory]
     [InlineData("pipelineRequired")]
+    [InlineData("pipelineRequired", "--pipeline", "\\")]
     [InlineData("conflictingOptions", "--pr", "1", "--pipeline", "CI")]
     public async Task RunList_NeedsEitherAPullRequestOrAPipeline(string code, params string[] options)
     {
@@ -182,8 +213,12 @@ public sealed class PipelineListCommandTests
             return Task.FromResult<IReadOnlyList<PendingStageApprovalEntry>>([new(Guid.NewGuid(), 9002, "20261217.1", 31, "Web", "Deploy to test", "refs/heads/main", DateTimeOffset.UnixEpoch, null)]);
         }
 
+        /// <summary>As Azure DevOps matches the name: a pattern, where a trailing * matches more than one name.</summary>
         public Task<IReadOnlyList<PipelineDocument>> GetPipelinesAsync(string project, string? name, CancellationToken cancellationToken) =>
-            Task.FromResult<IReadOnlyList<PipelineDocument>>([.. _pipelines.Where(pipeline => name is null || pipeline.Name == name)]);
+            Failure is not null
+                ? throw Failure
+                : Task.FromResult<IReadOnlyList<PipelineDocument>>([.. _pipelines.Where(pipeline => name is null
+                    || (name.EndsWith('*') ? pipeline.Name.StartsWith(name[..^1], StringComparison.OrdinalIgnoreCase) : pipeline.Name == name))]);
 
         public Task<IReadOnlyList<PipelineRunEntry>> GetRunsAsync(string project, int pipelineId, string? branch, int top, CancellationToken cancellationToken)
         {

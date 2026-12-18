@@ -152,24 +152,30 @@ public static class PipelineModule
             {
                 string projectName = context.RequireProject(parseResult.GetValue(project), configuration);
                 string? only = string.IsNullOrWhiteSpace(parseResult.GetValue(name)) ? null : parseResult.GetValue(name)!.Trim();
-                IReadOnlyList<PipelineDocument> pipelines = await session.PipelineCatalog.GetPipelinesAsync(projectName, only, token);
-                return PrivacyEnvelopes.Describe(
-                    new SearchEnvelope<PipelineDocument>(
-                        "1.0",
-                        PipelineListKind,
-                        pipelines.Count > 0 ? "success" : "notFound",
-                        new PipelineListQuery(configuration.OrganizationUrl, projectName, only),
-                        services.TimeProvider.GetUtcNow(),
-                        pipelines,
-                        []),
+                return await ServiceRead.RunAsync<PipelineDocument>(
+                    PipelineListKind,
+                    new PipelineListQuery(configuration.OrganizationUrl, projectName, only),
                     privacy,
-                    []);
+                    PipelineScopes,
+                    async () =>
+                    {
+                        // Azure DevOps reads the name as a pattern; --name means that name exactly.
+                        IReadOnlyList<PipelineDocument> pipelines = [.. (await session.PipelineCatalog.GetPipelinesAsync(projectName, only, token))
+                            .Where(pipeline => only is null || string.Equals(pipeline.Name, only, StringComparison.OrdinalIgnoreCase))];
+                        return (pipelines, pipelines.Count > 0 ? "success" : "notFound", []);
+                    },
+                    services);
             },
             cancellationToken));
         return command;
     }
 
-    /// <summary>The newest runs of one pipeline, found by ID, name, or folder and name; a name two folders share is refused.</summary>
+    private const string PipelineScopes = "Build (Read)";
+
+    /// <summary>
+    /// The newest runs of one pipeline, found by ID, name, or folder and name; a name two folders share is
+    /// refused. Azure DevOps reads the name as a pattern, so only a pipeline with exactly that name counts.
+    /// </summary>
     private static async Task<int> RunPipelineRunsAsync(
         CommandServices services,
         ToolCommandNames names,
@@ -184,7 +190,7 @@ public static class PipelineModule
         CancellationToken cancellationToken)
     {
         var context = new ReadCommandContext(services, names.Root);
-        string? wanted = string.IsNullOrWhiteSpace(pipeline) ? null : pipeline.Trim().Trim('\\');
+        string? wanted = pipeline?.Trim().Trim('\\') is { Length: > 0 } named ? named : null;
         (string Code, string Message)? invalid =
             withPullRequest ? ("conflictingOptions", "Give --pr or --pipeline, not both.")
             : wanted is null ? ("pipelineRequired", "Give --pr for a pull request's validation runs, or --pipeline for the runs of one pipeline.")
@@ -207,26 +213,34 @@ public static class PipelineModule
             {
                 string projectName = context.RequireProject(project, configuration);
                 string name = wanted![(wanted!.LastIndexOf('\\') + 1)..];
-                IReadOnlyList<PipelineDocument> found = int.TryParse(wanted, out int id)
-                    ? [new PipelineDocument(id, wanted, "\\", projectName, null)]
-                    : await session.PipelineCatalog.GetPipelinesAsync(projectName, name, token);
-                PipelineDocument[] matches = wanted.Contains('\\', StringComparison.Ordinal)
-                    ? [.. found.Where(candidate => string.Equals($"{candidate.Folder.Trim('\\')}\\{candidate.Name}".Trim('\\'), wanted, StringComparison.OrdinalIgnoreCase))]
-                    : [.. found];
                 var query = new PipelineRunListQuery(configuration.OrganizationUrl, projectName, wanted, branchRef, top);
-                if (matches.Length != 1)
-                {
-                    SearchError problem = matches.Length == 0
-                        ? new SearchError("command", projectName, "pipelineNotFound", $"Project {projectName} has no pipeline '{pipeline}'. 'pipeline list' shows them.", false)
-                        : new SearchError("command", projectName, "pipelineAmbiguous", $"{matches.Length} pipelines are named '{pipeline}', in {string.Join(", ", matches.Select(match => match.Folder))}. Name one by folder and name, or by ID.", false);
-                    return new SearchEnvelope<PipelineRunEntry>("1.0", PipelineRunListKind, matches.Length == 0 ? "notFound" : "error", query, services.TimeProvider.GetUtcNow(), [], [problem]);
-                }
-
-                IReadOnlyList<PipelineRunEntry> runs = await session.PipelineCatalog.GetRunsAsync(projectName, matches[0].Id, branchRef, top, token);
-                return PrivacyEnvelopes.Describe(
-                    new SearchEnvelope<PipelineRunEntry>("1.0", PipelineRunListKind, "success", query, services.TimeProvider.GetUtcNow(), runs, []),
+                return await ServiceRead.RunAsync<PipelineRunEntry>(
+                    PipelineRunListKind,
+                    query,
                     effective,
-                    []);
+                    PipelineScopes,
+                    async () =>
+                    {
+                        bool byId = int.TryParse(wanted, out int id);
+                        IReadOnlyList<PipelineDocument> found = byId
+                            ? [new PipelineDocument(id, wanted, "\\", projectName, null)]
+                            : await session.PipelineCatalog.GetPipelinesAsync(projectName, name, token);
+                        PipelineDocument[] matches = byId ? [.. found]
+                            : wanted.Contains('\\', StringComparison.Ordinal)
+                                ? [.. found.Where(candidate => string.Equals($"{candidate.Folder.Trim('\\')}\\{candidate.Name}".Trim('\\'), wanted, StringComparison.OrdinalIgnoreCase))]
+                                : [.. found.Where(candidate => string.Equals(candidate.Name, name, StringComparison.OrdinalIgnoreCase))];
+                        if (matches.Length != 1)
+                        {
+                            SearchError problem = matches.Length == 0
+                                ? new SearchError("command", projectName, "pipelineNotFound", $"Project {projectName} has no pipeline '{pipeline}'. 'pipeline list' shows them.", false)
+                                : new SearchError("command", projectName, "pipelineAmbiguous", $"{matches.Length} pipelines are named '{pipeline}', in {string.Join(", ", matches.Select(match => match.Folder))}. Name one by folder and name, or by ID.", false);
+                            return ([], matches.Length == 0 ? "notFound" : "error", [problem]);
+                        }
+
+                        IReadOnlyList<PipelineRunEntry> runs = await session.PipelineCatalog.GetRunsAsync(projectName, matches[0].Id, branchRef, top, token);
+                        return (runs, "success", []);
+                    },
+                    services);
             },
             cancellationToken);
     }

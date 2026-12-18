@@ -41,8 +41,13 @@ internal sealed class FakePipelineClient : IPipelineWriteClient
 
     public Exception? RunFailure { get; set; }
 
+    /// <summary>Approvals whose decision Azure DevOps fails, as it does for one the token owner may not give.</summary>
+    public HashSet<Guid> FailingApprovals { get; } = [];
+
+    /// <summary>As Azure DevOps matches the name: a pattern, where an empty one or a trailing * matches more than one name.</summary>
     public Task<IReadOnlyList<PipelineRef>> FindPipelinesAsync(string project, string name, CancellationToken cancellationToken) =>
-        Task.FromResult<IReadOnlyList<PipelineRef>>([.. Definitions.Where(definition => string.Equals(definition.Name, name, StringComparison.OrdinalIgnoreCase))]);
+        Task.FromResult<IReadOnlyList<PipelineRef>>([.. Definitions.Where(definition => name.Length == 0
+            || (name.EndsWith('*') ? definition.Name.StartsWith(name[..^1], StringComparison.OrdinalIgnoreCase) : string.Equals(definition.Name, name, StringComparison.OrdinalIgnoreCase)))]);
 
     public Task PreviewAsync(string project, int pipelineId, string branch, IReadOnlyDictionary<string, string> parameters, CancellationToken cancellationToken)
     {
@@ -83,6 +88,11 @@ internal sealed class FakePipelineClient : IPipelineWriteClient
 
     public Task UpdateApprovalAsync(string project, Guid approvalId, bool approve, string? comment, CancellationToken cancellationToken)
     {
+        if (FailingApprovals.Contains(approvalId))
+        {
+            throw new Microsoft.VisualStudio.Services.WebApi.VssServiceResponseException(System.Net.HttpStatusCode.ServiceUnavailable, "Down.", null);
+        }
+
         Decisions.Add((approvalId, approve, comment));
         Approvals[approvalId] = Approvals[approvalId] with { Status = approve ? "approved" : "rejected" };
         return Task.CompletedTask;

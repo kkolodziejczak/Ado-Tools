@@ -65,7 +65,7 @@ internal static class WorkItemFieldValues
             FieldType.Integer or FieldType.PicklistInteger => int.TryParse(value, NumberStyles.Integer, CultureInfo.InvariantCulture, out int number)
                 ? number
                 : throw Invalid(field, "a whole number"),
-            FieldType.Double or FieldType.PicklistDouble => double.TryParse(value, NumberStyles.Float, CultureInfo.InvariantCulture, out double number)
+            FieldType.Double or FieldType.PicklistDouble => double.TryParse(value, NumberStyles.Float, CultureInfo.InvariantCulture, out double number) && double.IsFinite(number)
                 ? number
                 : throw Invalid(field, "a number such as 2.5"),
             FieldType.Boolean => bool.TryParse(value, out bool flag) ? flag : throw Invalid(field, "true or false"),

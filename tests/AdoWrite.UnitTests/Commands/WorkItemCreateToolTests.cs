@@ -184,6 +184,8 @@ public sealed class WorkItemCreateToolTests
     [InlineData("Task", "System.CreatedDate=2026-01-01", "fieldReadOnly")]
     [InlineData("Task", "Microsoft.VSTS.Common.Priority=high", "invalidFieldValue")]
     [InlineData("Task", "Microsoft.VSTS.Scheduling.RemainingWork=1,5", "invalidFieldValue")]
+    [InlineData("Task", "Microsoft.VSTS.Scheduling.RemainingWork=NaN", "invalidFieldValue")]
+    [InlineData("Task", "Microsoft.VSTS.Scheduling.RemainingWork=Infinity", "invalidFieldValue")]
     [InlineData("Defect", "Custom.Blocking=yes", "invalidFieldValue")]
     [InlineData("Task", "=1", "invalidField")]
     [InlineData("Task", "NoValue", "invalidField")]
@@ -307,6 +309,34 @@ public sealed class WorkItemCreateToolTests
     }
 
     [Fact]
+    public async Task Create_DoesNotWaitForAnUnansweredCreateDatedInTheFuture()
+    {
+        string[] create = ["work-item", "create", "--project", Fabricated.Project, "--type", "Task", "--title", $"Clock {Guid.NewGuid():N}"];
+        Edits.SaveFailure = new VssServiceResponseException(HttpStatusCode.ServiceUnavailable, "Down.", null);
+        Assert.Equal(ExitCodes.Error, await Run(create));
+        Edits.SaveFailure = null;
+
+        _clock.Now -= TimeSpan.FromHours(3);
+
+        Assert.Equal(ExitCodes.Success, await RunAgain(create));
+        Assert.Equal("created", Result().GetProperty("outcome").GetString());
+    }
+
+    [Fact]
+    public async Task Create_WaitsOnlyForTheUnansweredItemNotForAnotherTitleWithTheSameKey()
+    {
+        string key = $"shared-{Guid.NewGuid():N}";
+        Edits.SaveFailure = new VssServiceResponseException(HttpStatusCode.ServiceUnavailable, "Down.", null);
+        Assert.Equal(ExitCodes.Error, await Run("work-item", "create", "--project", Fabricated.Project, "--type", "Task", "--title", "First", "--key", key));
+        Edits.SaveFailure = null;
+
+        int exitCode = await RunAgain("work-item", "create", "--project", Fabricated.Project, "--type", "Task", "--title", "Second", "--key", key);
+
+        Assert.Equal(ExitCodes.Success, exitCode);
+        Assert.Equal("created", Result().GetProperty("outcome").GetString());
+    }
+
+    [Fact]
     public async Task Create_CreatesRightAfterAzureDevOpsRefusedTheItem()
     {
         string[] create = ["work-item", "create", "--project", Fabricated.Project, "--type", "Task", "--title", $"Refused {Guid.NewGuid():N}"];
@@ -335,6 +365,15 @@ public sealed class WorkItemCreateToolTests
         {
             File.Delete(path);
         }
+    }
+
+    [Fact]
+    public async Task BodyPipedIn_IsReadAsUtf8_WhateverTheConsoleCodePage()
+    {
+        using var piped = new MemoryStream(System.Text.Encoding.UTF8.GetBytes("Zażółć gęślą jaźń ✓"));
+        using TextReader reader = CommentOptions.PipedInput(piped);
+
+        Assert.Equal("Zażółć gęślą jaźń ✓", await CommentOptions.ReadBoundedAsync(reader, CancellationToken.None));
     }
 
     [Fact]

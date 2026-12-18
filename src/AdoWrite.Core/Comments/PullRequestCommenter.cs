@@ -158,7 +158,7 @@ internal sealed class PullRequestCommenter(IPullRequestCommentClient client, IPe
         string key = draft.KeyFor("pullRequestReply", pullRequestId, threadId);
         using IDisposable postLock = await PostLock.AcquireAsync(organizationUrl, key, cancellationToken);
         IReadOnlyList<GitPullRequestCommentThread> threads = await GetThreadsAsync(location, cancellationToken);
-        GitPullRequestCommentThread thread = threads.FirstOrDefault(candidate => candidate.Id == threadId)
+        GitPullRequestCommentThread thread = threads.FirstOrDefault(candidate => candidate.Id == threadId && candidate.IsDeleted != true)
             ?? throw WriteException.NotFound(
                 "threadNotFound",
                 $"Pull request {pullRequestId} has no thread {threadId}. Read the pull request to find its thread IDs.");

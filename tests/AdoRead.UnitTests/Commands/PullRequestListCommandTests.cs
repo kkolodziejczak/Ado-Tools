@@ -116,6 +116,17 @@ public sealed class PullRequestListCommandTests
     }
 
     [Fact]
+    public async Task List_TeamThatCantBeReadForNow_SaysTheFailureIsTransient()
+    {
+        (int exitCode, JsonElement root) = await RunAsync(new FakeListSource(), "pr", "list", "--team", @"Payments\Down");
+
+        Assert.NotEqual(ExitCodes.Success, exitCode);
+        JsonElement error = root.GetProperty("errors")[0];
+        Assert.Equal("serviceUnavailable", error.GetProperty("code").GetString());
+        Assert.True(error.GetProperty("transient").GetBoolean());
+    }
+
+    [Fact]
     public async Task List_TeamThatDoesNotExist_SaysSo()
     {
         var source = new FakeListSource();
@@ -607,7 +618,9 @@ public sealed class PullRequestListCommandTests
             throw new NotSupportedException();
 
         public Task<IReadOnlyList<Guid>> GetMemberIdsAsync(string project, string team, CancellationToken cancellationToken) =>
-            TeamMembers.TryGetValue((project, team), out Guid[]? members)
+            team == "Down"
+                ? throw new Microsoft.VisualStudio.Services.WebApi.VssServiceResponseException(System.Net.HttpStatusCode.ServiceUnavailable, "Down.", null)
+            : TeamMembers.TryGetValue((project, team), out Guid[]? members)
                 ? Task.FromResult<IReadOnlyList<Guid>>(members)
                 : throw new Microsoft.VisualStudio.Services.WebApi.VssServiceResponseException(System.Net.HttpStatusCode.NotFound, "No such team.", null);
 

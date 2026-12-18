@@ -496,10 +496,10 @@ public sealed class PullRequestListReader(
         }
         catch (Exception exception) when (AdoReadExceptionTranslator.IsServiceFailure(exception))
         {
-            (string code, string message, _) = AdoReadExceptionTranslator.Describe(exception);
+            (string code, string message, bool transient) = AdoReadExceptionTranslator.Describe(exception);
             throw code == "notFound"
                 ? new TeamNotFoundException($"Project {project} has no team '{name}'. 'team list --all' shows its teams.")
-                : new PullRequestSourceException(code, message, false);
+                : new PullRequestSourceException(code, message, transient);
         }
     }
 

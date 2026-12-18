@@ -78,16 +78,17 @@ public static class DiscoveryCommands
             async (session, configuration, privacy, token) =>
             {
                 string? project = string.IsNullOrWhiteSpace(parseResult.GetValue(projectOption)) ? null : parseResult.GetValue(projectOption)!.Trim();
-                IReadOnlyList<RepositoryDocument> repositories = await session.Repositories.GetAllAsync(project, token);
-                var envelope = new SearchEnvelope<RepositoryDocument>(
-                    "1.0",
+                return await ServiceRead.RunAsync<RepositoryDocument>(
                     "repositorySearch",
-                    repositories.Count > 0 ? "success" : "notFound",
                     new RepositoryQuery(configuration.OrganizationUrl, project),
-                    services.TimeProvider.GetUtcNow(),
-                    repositories,
-                    []);
-                return PrivacyEnvelopes.Describe(envelope, privacy, []);
+                    privacy,
+                    "Code (Read)",
+                    async () =>
+                    {
+                        IReadOnlyList<RepositoryDocument> repositories = await session.Repositories.GetAllAsync(project, token);
+                        return (repositories, repositories.Count > 0 ? "success" : "notFound", []);
+                    },
+                    services);
             },
             cancellationToken));
         return command;

@@ -40,7 +40,7 @@ internal static class PipelineDeploymentCommands
             {
                 string projectName = context.RequireProject(parseResult.GetValue(project), configuration);
                 var query = new EnvironmentListQuery(configuration.OrganizationUrl, projectName);
-                return await ReadAsync<PipelineEnvironmentEntry>(
+                return await ServiceRead.RunAsync<PipelineEnvironmentEntry>(
                     EnvironmentListKind,
                     query,
                     privacy,
@@ -97,7 +97,7 @@ internal static class PipelineDeploymentCommands
                 {
                     string projectName = context.RequireProject(parseResult.GetValue(project), configuration);
                     var query = new EnvironmentQuery(configuration.OrganizationUrl, projectName, wanted, count);
-                    return await ReadAsync<PipelineEnvironmentDocument>(
+                    return await ServiceRead.RunAsync<PipelineEnvironmentDocument>(
                         EnvironmentKind,
                         query,
                         privacy,
@@ -150,7 +150,7 @@ internal static class PipelineDeploymentCommands
                 {
                     string projectName = context.RequireProject(parseResult.GetValue(project), configuration);
                     var query = new StageListQuery(configuration.OrganizationUrl, projectName, "me");
-                    return await ReadAsync<PendingStageApprovalEntry>(
+                    return await ServiceRead.RunAsync<PendingStageApprovalEntry>(
                         StageListKind,
                         query,
                         privacy,
@@ -166,38 +166,6 @@ internal static class PipelineDeploymentCommands
                 cancellationToken);
         });
         return command;
-    }
-
-    /// <summary>One read, its Azure DevOps failure turned into the envelope's error with the scopes the command needs.</summary>
-    private static async Task<SearchEnvelope<T>> ReadAsync<T>(
-        string kind,
-        object query,
-        EffectivePrivacy privacy,
-        string scopes,
-        Func<Task<(IReadOnlyList<T> Results, string Status, IReadOnlyList<SearchError> Errors)>> read,
-        CommandServices services)
-    {
-        IReadOnlyList<T> results;
-        string status;
-        IReadOnlyList<SearchError> errors;
-        try
-        {
-            (results, status, errors) = await read();
-        }
-        catch (PullRequestSourceException exception)
-        {
-            (results, status, errors) = ([], "error", [new SearchError("azureDevOps", null, exception.Code, exception.Message, exception.Transient)]);
-        }
-        catch (Exception exception) when (AdoReadExceptionTranslator.IsServiceFailure(exception) && exception is not TaskCanceledException)
-        {
-            (string code, string message, bool transient) = AdoReadExceptionTranslator.Describe(exception, scopes);
-            (results, status, errors) = ([], code == "notFound" ? "notFound" : "error", [new SearchError("azureDevOps", null, code, message, transient)]);
-        }
-
-        return PrivacyEnvelopes.Describe(
-            new SearchEnvelope<T>("1.0", kind, status, query, services.TimeProvider.GetUtcNow(), results, errors),
-            privacy,
-            []);
     }
 
     private sealed record EnvironmentListQuery(Uri OrganizationUrl, string Project);

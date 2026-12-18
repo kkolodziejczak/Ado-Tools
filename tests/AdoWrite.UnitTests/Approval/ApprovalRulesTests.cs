@@ -151,6 +151,16 @@ public sealed class ApprovalRulesTests : IDisposable
     }
 
     [Fact]
+    public async Task APullRequestCreateThatLinksWorkItems_FollowsTheWorkItemUpdateRuleToo()
+    {
+        int exitCode = await Run("pr create=allow;work-item update=deny", "pr", "create", "--project", Fabricated.Project, "--repository", "app", "--source", "feature/x", "--title", "T", "--work-item", "7");
+
+        Assert.Equal(ExitCodes.Error, exitCode);
+        Assert.Contains("'work-item update' writes, and this 'pr create' links work items", Envelope().GetProperty("errors")[0].GetProperty("message").GetString());
+        Assert.Null(_factory.Pat);
+    }
+
+    [Fact]
     public async Task Allow_PostsAtOnceWithoutAWindow()
     {
         int exitCode = await Run("pr vote=allow", "pr", "vote", "42", "--vote", "approve");

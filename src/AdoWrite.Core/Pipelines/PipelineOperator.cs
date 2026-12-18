@@ -88,6 +88,15 @@ internal sealed class PipelineOperator(IPipelineWriteClient client, IPeopleDirec
         PipelineRef definition = await FindPipelineAsync(project, pipeline, cancellationToken);
         Person me = await AzureDevOpsCall.RunAsync(() => people.GetSignedInUserAsync(cancellationToken), cancellationToken);
         using IDisposable runLock = await PostLock.AcquireAsync(organizationUrl, $"pipeline-run:{project}:{definition.Id}:{branch}", cancellationToken);
+        if (dryRun)
+        {
+            await RefusableAsync(async () =>
+            {
+                await client.PreviewAsync(project, definition.Id, branch, parameters, cancellationToken);
+                return true;
+            }, cancellationToken);
+        }
+
         DateTime since = clock.GetUtcNow().UtcDateTime - DuplicateWindow;
         IReadOnlyList<PipelineRunInfo> recent = await AzureDevOpsCall.RunAsync(() => client.GetRecentRunsAsync(project, definition.Id, branch, since, me.Id, cancellationToken), cancellationToken);
         if (recent.FirstOrDefault(run => run.RequestedForId == me.Id && run.QueuedAtUtc >= since && SameParameters(run.Parameters, parameters)) is { } earlier)
@@ -100,11 +109,6 @@ internal sealed class PipelineOperator(IPipelineWriteClient client, IPeopleDirec
 
         if (dryRun)
         {
-            await RefusableAsync(async () =>
-            {
-                await client.PreviewAsync(project, definition.Id, branch, parameters, cancellationToken);
-                return true;
-            }, cancellationToken);
             return new PipelineRunDocument(PipelineOutcomes.Preview, project, definition.Id, Name(definition), null, branch, parameters, null, "notStarted", null, me.DisplayName);
         }
 
@@ -129,17 +133,28 @@ internal sealed class PipelineOperator(IPipelineWriteClient client, IPeopleDirec
         }
     }
 
-    /// <summary>A pipeline by ID, by name, or by folder and name such as <c>\Deploy\Web</c>; a name two folders share is refused.</summary>
+    /// <summary>
+    /// A pipeline by ID, by name, or by folder and name such as <c>\Deploy\Web</c>; a name two folders share is
+    /// refused. Azure DevOps reads the name as a pattern, so only a pipeline with exactly that name counts.
+    /// </summary>
     private async Task<PipelineRef> FindPipelineAsync(string project, string pipeline, CancellationToken cancellationToken)
     {
         string wanted = pipeline.Trim('\\');
         string name = wanted[(wanted.LastIndexOf('\\') + 1)..];
-        IReadOnlyList<PipelineRef> found = int.TryParse(wanted, out int id)
-            ? [new PipelineRef(id, wanted, null)]
-            : await AzureDevOpsCall.RunAsync(() => client.FindPipelinesAsync(project, name, cancellationToken), cancellationToken);
+        if (name.Length == 0)
+        {
+            throw WriteException.Rejected("pipelineNotFound", $"'{pipeline}' names no pipeline. Name one by name, by folder and name, or by ID; 'ado-read pipeline list' shows them.");
+        }
+
+        if (int.TryParse(wanted, out int id))
+        {
+            return new PipelineRef(id, wanted, null);
+        }
+
+        IReadOnlyList<PipelineRef> found = await AzureDevOpsCall.RunAsync(() => client.FindPipelinesAsync(project, name, cancellationToken), cancellationToken);
         PipelineRef[] matches = wanted.Contains('\\', StringComparison.Ordinal)
             ? [.. found.Where(candidate => string.Equals(Name(candidate).Trim('\\'), wanted, StringComparison.OrdinalIgnoreCase))]
-            : [.. found];
+            : [.. found.Where(candidate => string.Equals(candidate.Name, name, StringComparison.OrdinalIgnoreCase))];
         return matches.Length switch
         {
             1 => matches[0],
@@ -180,7 +195,8 @@ internal sealed class PipelineOperator(IPipelineWriteClient client, IPeopleDirec
 
     /// <summary>
     /// Approves or rejects what the stage named <paramref name="stage"/> waits for: each approval in its
-    /// timeline that is not finished. The stage is matched by its display name or identifier, without regard to case.
+    /// timeline that is not finished. The stage is matched by its display name or identifier, without regard to case;
+    /// a name that fits more than one stage is refused, so the stage decided is always the one meant.
     /// </summary>
     /// <param name="approvedIds">From the approval window: the approvals the person saw; anything else waiting by then is refused.</param>
     public async Task<StageApprovalDocument> DecideAsync(string project, int runId, string stage, bool approve, string? comment, bool dryRun, CancellationToken cancellationToken, IReadOnlyList<Guid>? approvedIds = null)
@@ -189,8 +205,15 @@ internal sealed class PipelineOperator(IPipelineWriteClient client, IPeopleDirec
         Person me = await AzureDevOpsCall.RunAsync(() => people.GetSignedInUserAsync(cancellationToken), cancellationToken);
         IReadOnlyList<TimelineEntry> timeline = await AzureDevOpsCall.RunAsync(() => client.GetTimelineAsync(project, runId, cancellationToken), cancellationToken);
         TimelineEntry[] stages = [.. timeline.Where(entry => entry.Type == "Stage")];
-        TimelineEntry found = stages.FirstOrDefault(entry => string.Equals(entry.Name, stage, StringComparison.OrdinalIgnoreCase) || string.Equals(entry.Identifier, stage, StringComparison.OrdinalIgnoreCase))
-            ?? throw WriteException.Rejected("stageNotFound", $"Run {runId} has no stage '{stage}'. Its stages are: {string.Join(", ", stages.Select(entry => entry.Name))}.");
+        TimelineEntry[] named = [.. stages.Where(entry => string.Equals(entry.Name, stage, StringComparison.OrdinalIgnoreCase) || string.Equals(entry.Identifier, stage, StringComparison.OrdinalIgnoreCase))];
+        TimelineEntry found = named.Length switch
+        {
+            1 => named[0],
+            0 => throw WriteException.Rejected("stageNotFound", $"Run {runId} has no stage '{stage}'. Its stages are: {string.Join(", ", stages.Select(entry => entry.Name))}."),
+            _ => throw WriteException.Rejected(
+                "stageAmbiguous",
+                $"{named.Length} stages of run {runId} are named '{stage}': {string.Join(", ", named.Select(entry => $"{entry.Name} ({entry.Identifier})"))}. Name one by the identifier in brackets.")
+        };
         TimelineEntry[] approvalRecords = [.. timeline.Where(entry => entry.Type == "Checkpoint.Approval" && Within(entry, found.Id, timeline))];
         var waiting = new List<StageApprovalInfo>();
         foreach (TimelineEntry record in approvalRecords)
@@ -232,15 +255,33 @@ internal sealed class PipelineOperator(IPipelineWriteClient client, IPeopleDirec
             return Document(PipelineOutcomes.Preview, "pending", decided);
         }
 
-        // A stage that was run again meanwhile waits for new approvals, which the person never saw.
-        if (approvedIds is not null && !waiting.Select(approval => approval.Id).ToHashSet().SetEquals(approvedIds))
+        // A stage that was run again meanwhile waits for new approvals, which the person never saw. Fewer is
+        // fine: an approval the person saw was decided meanwhile, for example by an earlier try of this one.
+        if (approvedIds is not null && !waiting.All(approval => approvedIds.Contains(approval.Id)))
         {
             throw WriteException.Rejected("stageChanged", $"Stage '{found.Name}' of run {runId} waits for other approvals than the ones you approved, so nothing was decided. Ask for the decision again.");
         }
 
+        var done = new List<Guid>(waiting.Count);
         foreach (StageApprovalInfo approval in waiting)
         {
-            await AzureDevOpsCall.RunAsync(() => client.UpdateApprovalAsync(project, approval.Id, approve, comment, cancellationToken), cancellationToken);
+            try
+            {
+                await AzureDevOpsCall.RunAsync(() => client.UpdateApprovalAsync(project, approval.Id, approve, comment, cancellationToken), cancellationToken);
+            }
+            catch (WriteException failure) when (done.Count > 0)
+            {
+                throw new WriteException(
+                    failure.Scope,
+                    failure.Code,
+                    $"Approval {string.Join(", ", done)} was {decided}, then deciding approval {approval.Id} failed: {failure.Message} "
+                        + "Running the command again decides only what still waits.",
+                    failure.ExitCode,
+                    failure.Transient,
+                    failure);
+            }
+
+            done.Add(approval.Id);
         }
 
         return Document(approve ? PipelineOutcomes.Approved : PipelineOutcomes.Rejected, "pending", decided);

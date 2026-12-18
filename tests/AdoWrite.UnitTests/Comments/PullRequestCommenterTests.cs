@@ -330,6 +330,18 @@ public sealed class PullRequestCommenterTests
     }
 
     [Fact]
+    public async Task ReplyAsync_RejectsADeletedThread()
+    {
+        _client.Threads.Add(new GitPullRequestCommentThread { Id = 70, IsDeleted = true, Comments = [Fabricated.CommentBy(1, "Question")] });
+
+        WriteException exception = await Assert.ThrowsAsync<WriteException>(
+            () => Commenter().ReplyAsync(Fabricated.PullRequestId, 70, Draft("Q"), CancellationToken.None));
+
+        Assert.Equal("threadNotFound", exception.Code);
+        Assert.Empty(_client.CreatedComments);
+    }
+
+    [Fact]
     public async Task CommentAsync_TwoIdenticalRunsAtOncePostOnce()
     {
         _client.KeepsCreated = true;

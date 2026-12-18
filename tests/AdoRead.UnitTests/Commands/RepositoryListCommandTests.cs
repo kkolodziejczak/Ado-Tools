@@ -41,6 +41,19 @@ public sealed class RepositoryListCommandTests
         Assert.Equal("Payments", root.GetProperty("query").GetProperty("project").GetString());
     }
 
+    [Fact]
+    public async Task List_NamesTheScopeWhenTheTokenIsRefused()
+    {
+        var catalog = new FakeRepositories { Failure = new Microsoft.VisualStudio.Services.WebApi.VssServiceResponseException(System.Net.HttpStatusCode.Forbidden, "No.", null) };
+
+        (int exitCode, JsonElement root) = await RunAsync(catalog, "repository", "list");
+
+        Assert.Equal(ExitCodes.Error, exitCode);
+        JsonElement error = root.GetProperty("errors")[0];
+        Assert.Equal("forbidden", error.GetProperty("code").GetString());
+        Assert.Contains("Code (Read)", error.GetProperty("message").GetString(), StringComparison.Ordinal);
+    }
+
     private static async Task<(int ExitCode, JsonElement Root)> RunAsync(FakeRepositories catalog, params string[] args)
     {
         var writer = new StringWriter();
@@ -54,8 +67,15 @@ public sealed class RepositoryListCommandTests
     {
         public List<string?> Projects { get; } = [];
 
+        public Exception? Failure { get; init; }
+
         public Task<IReadOnlyList<RepositoryDocument>> GetAllAsync(string? project, CancellationToken cancellationToken)
         {
+            if (Failure is not null)
+            {
+                throw Failure;
+            }
+
             Projects.Add(project);
             return Task.FromResult<IReadOnlyList<RepositoryDocument>>(project is null ? [Api, Old] : [Api]);
         }
